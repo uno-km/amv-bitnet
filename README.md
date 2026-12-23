@@ -100,12 +100,12 @@ It is located in the region of Île-de-France,"` | **PASS** |
 pkg update && pkg install -y clang cmake python openblas
 
 # Install AMV-BitNet and AMEVA-Runtime
-pip install --upgrade amv-bitnet ameva-runtime
+pip install --upgrade amv-bitnet amv-runtime
 ```
 
 ### 2. Node.js CLI (npm)
 ```bash
-npm install -g amv-bitnet @ameva/runtime
+npm install -g amv-bitnet amv-runtime
 ```
 
 ### 3. One-Touch Native Installer

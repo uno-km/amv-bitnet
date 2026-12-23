@@ -29,7 +29,7 @@ Added zero-compilation auto-provisioning of prebuilt ARM64 native binaries on fi
 **Distribution Channels**: PyPI (`termux-bitnet`), NPM (`termux-bitnet`), GitHub Releases  
 **Target Platform**: Android Termux (ARM64 / aarch64 Bionic libc & Vulkan GPU)  
 **License**: Apache-2.0  
-**Technical Report**: [AMEVA-TR-2026-GPU-SLICING-001: Mobile GPU Memory Slicing and Watchdog Fence Chunking Architecture for 1.58-bit On-Device LLM Inference](file:///C:/Users/GAME/.gemini/antigravity/brain/cc5b1e08-3bf1-4754-9702-b446c0cf0067/mali_gpu_slicing_and_chunked_inference_verification_report.md)  
+**Technical Report**: AMEVA-TR-2026-GPU-SLICING-001: Mobile GPU Memory Slicing and Watchdog Fence Chunking Architecture for 1.58-bit On-Device LLM Inference  
 **Governance**: AMEVA Open-Source Foundation (AOSF) & @uno-km  
 
 ---

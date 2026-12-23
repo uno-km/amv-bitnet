@@ -8,8 +8,15 @@
     "amv-bitnet": "bin/cli.js",
     "amv-bitnet-js": "bin/cli.js"
   },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
-    "test": "node -e \"console.log('amv-bitnet npm package OK');\""
+    "test": "node --check index.js && node --check bin/cli.js && node -e \"if (require('.').moduleName !== 'amv_bitnet') process.exit(1)\""
   },
   "keywords": [
     "bitnet",
