@@ -265,7 +265,7 @@ def cmd_chat(args):
                         break
 
                     print("Assistant > ", end="", flush=True)
-                    for chunk in engine.generate_stream(user_input, max_tokens=args.n_predict):
+                    for chunk in engine.generate_stream(user_input, max_tokens=args.n_predict, continue_conversation=True):
                         sys.stdout.write(chunk)
                         sys.stdout.flush()
                     print()

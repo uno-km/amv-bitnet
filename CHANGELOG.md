@@ -10,7 +10,12 @@
 - `serve` listens on this device only. Use `--network` for the network. Other web sites can no longer read answers of the server through a visitor's browser.
 - The server names the loaded model file in its answers instead of always `bitnet-b1.58-2b-4t`.
 
+### Security
+- Every request starts without the earlier ones. The engine library kept all texts in its context, so an answer could repeat what another client had written before; this also made later answers worse. All versions before this one are affected, in `serve` and in Python (`generate`, `generate_stream`). In Python, `generate_stream(..., continue_conversation=True)` goes on after the last answer, as `amv-bitnet chat` does.
+
 ### Fixed
+- `seed` gives the same answer again. It had no effect after the first answer.
+- `amv-bitnet chat` starts anew, with a message, when a conversation no longer fits into the context.
 - `pip install "amv-bitnet[gpu]"` did not install `amv-device-sdk`, so every explicit GPU request stopped with an error. The extra now includes it, and the message names the right command.
 - `instance start` of the component protocol says that there is no resident worker. It ended in a ValueError after it had noted the worker as running.
 - The catalog and the examples use a model that the engine can load. `bitnet-large` and `bitnet-3b` are Q4_0 files, which the engine always refused; they are no longer offered.

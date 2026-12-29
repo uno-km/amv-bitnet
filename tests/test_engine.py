@@ -109,7 +109,7 @@ class TestTermuxBitNet(unittest.TestCase):
         from amv_bitnet.downloader import verify_model_file
         
         with tempfile.NamedTemporaryFile(delete=False) as f:
-            f.write(b"GGUF" + b"\x00" * 2048)
+            f.write(struct.pack("<4sIQQQcIQIQ", b"GGUF", 3, 1, 0, 1, b"w", 1, 1, 0, 0) + b"\x00" * 1024)
             f_path = Path(f.name)
             
         try:
@@ -277,7 +277,7 @@ class TestTermuxBitNet(unittest.TestCase):
         from unittest.mock import MagicMock
 
         with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as tf:
-            tf.write(b"GGUF" + b"\x00" * 64)
+            tf.write(struct.pack("<4sIQQQcIQIQ", b"GGUF", 3, 1, 0, 1, b"w", 1, 1, 0, 0) + b"\x00" * 1024)
             temp_path = tf.name
 
         try:
@@ -312,7 +312,7 @@ class TestTermuxBitNet(unittest.TestCase):
         from unittest.mock import MagicMock
 
         with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as tf:
-            tf.write(b"GGUF" + b"\x00" * 64)
+            tf.write(struct.pack("<4sIQQQcIQIQ", b"GGUF", 3, 1, 0, 1, b"w", 1, 1, 0, 0) + b"\x00" * 1024)
             temp_path = tf.name
 
         try:

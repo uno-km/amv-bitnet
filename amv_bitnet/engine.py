@@ -89,6 +89,9 @@ class BitNetEngine:
 
         self._lib = self._load_native_library()
         self._ctx = None
+        self._ctx_tokens = 0  # that the context has read and written; the engine library never forgets them by itself
+        self._checked_model: Optional[tuple] = None
+        self.last_token_count: Optional[int] = None
         self._last_metrics = GenerationMetrics()
         self._c_model_path = None
         self._c_system_prompt = None
@@ -238,7 +241,10 @@ class BitNetEngine:
                 self.config.n_gpu_layers = 0
 
         from amv_bitnet.gguf_check import problem_of
-        problem = problem_of(self.config.model_path)  # the engine library would crash
+        state = os.stat(self.config.model_path)
+        checked = (self.config.model_path, state.st_size, state.st_mtime_ns)
+        problem = None if checked == self._checked_model else problem_of(self.config.model_path)  # the engine library would crash
+        self._checked_model = None if problem else checked
         if problem:
             raise RuntimeError(
                 f"[amv-bitnet] Failed to initialize native model context: '{self.config.model_path}' cannot be used, {problem}. "
@@ -285,6 +291,7 @@ class BitNetEngine:
         c_params.chunk_layers = int(getattr(self.config, "chunk_layers", 0) or 0)
         c_params.stream_layers = int(getattr(self.config, "stream_layers", 0) or 0)
 
+        self._ctx_tokens = 0
         self._ctx = self._lib.bitnet_init(ctypes.byref(c_params))
         if not self._ctx and c_params.n_gpu_layers > 0 and getattr(self, "_requested_device", "auto") == "auto":
             import sys
@@ -301,6 +308,16 @@ class BitNetEngine:
                 f"[amv-bitnet] Failed to initialize native model context from '{self.config.model_path}'. "
                 f"Verify that the model file is a valid 1.58-bit GGUF binary."
             )
+
+    def forget(self) -> None:
+        """Forget everything that was read and written so far, also the state of the random numbers.
+
+        The engine library has no function for it, so its context is made anew: that takes a moment, the model
+        file stays in the memory of the system. A new answer does this by itself when it is needed.
+        """
+        if self._ctx and self._ctx_tokens:
+            self.close()
+            self._init_context()
 
     def get_hardware_info(self) -> str:
         """Return native runtime hardware diagnostic string."""
@@ -332,8 +349,14 @@ class BitNetEngine:
                 return c
         return None
 
-    def generate_stream(self, prompt: str, max_tokens: Optional[int] = None, **kwargs: Any) -> Generator[str, None, None]:
-        """Stream generation tokens produced directly by the BitNet neural network."""
+    def generate_stream(
+        self, prompt: str, max_tokens: Optional[int] = None, continue_conversation: bool = False, **kwargs: Any
+    ) -> Generator[str, None, None]:
+        """Stream generation tokens produced directly by the BitNet neural network.
+
+        Every call starts without the earlier ones. With ``continue_conversation`` the engine goes on after the
+        last answer, as long as both fit into the context.
+        """
         if not prompt or not prompt.strip():
             raise ValueError("[amv-bitnet] Prompt cannot be empty. Please provide a valid prompt string.")
 
@@ -359,7 +382,7 @@ class BitNetEngine:
         if cfg.rpc and cli_bin and has_valid_model:
             yield from self._generate_stream_cli(prompt, safe_max_tokens, cli_bin, cfg)
         elif self._lib:
-            yield from self._generate_stream_native(prompt, safe_max_tokens, cfg)
+            yield from self._generate_stream_native(prompt, safe_max_tokens, cfg, continue_conversation)
         elif cli_bin and has_valid_model:
             yield from self._generate_stream_cli(prompt, safe_max_tokens, cli_bin, cfg)
         else:
@@ -542,7 +565,7 @@ class BitNetEngine:
 
 
     def _generate_stream_native(
-        self, prompt: str, max_tokens: int, cfg: Optional[BitNetConfig] = None
+        self, prompt: str, max_tokens: int, cfg: Optional[BitNetConfig] = None, continue_conversation: bool = False
     ) -> Generator[str, None, None]:
         """Execute inference stream via in-process C ABI shared library with real-time token yielding."""
         import time
@@ -561,6 +584,12 @@ class BitNetEngine:
                 f"[amv-bitnet] The prompt has {prompt_token_count} tokens, but the context holds {cfg.n_ctx}. "
                 "Shorten the prompt or raise the context size."
             )
+
+        if continue_conversation and cfg.n_ctx > 0 and self._ctx_tokens + prompt_token_count >= cfg.n_ctx:
+            logger.warning("The conversation no longer fits into the context of %d tokens; it starts anew.", cfg.n_ctx)
+            continue_conversation = False
+        if not continue_conversation:
+            self.forget()
 
         # Only now, with a loaded vocabulary, it is known in which form the engine needs these texts.
         self._c_system_prompt = self._engine_text(cfg.system_prompt or "")
@@ -614,6 +643,7 @@ class BitNetEngine:
                     token_q.put(text)
             return True
 
+        self._ctx_tokens += max(prompt_token_count, 1)
         cb = STREAM_CB_TYPE(_callback)
         self._active_stream_cb = cb  # Retain reference to prevent ctypes GC deallocation
 
@@ -649,6 +679,7 @@ class BitNetEngine:
             while worker_thread.is_alive():
                 worker_thread.join(timeout=1.0)
             self._active_stream_cb = None
+            self._ctx_tokens += gen_token_count if self.last_token_count is None else self.last_token_count
 
         if worker_error:
             raise RuntimeError(f"[amv-bitnet] Native inference stream error: {worker_error[0]}") from worker_error[0]
@@ -763,7 +794,7 @@ class BitNetEngine:
 
     def get_last_metrics(self) -> GenerationMetrics:
         """Retrieve telemetry metrics of the most recent evaluation."""
-        if self._ctx and self._lib:
+        if self._ctx and self._lib and self._ctx_tokens:
             p_eval = ctypes.c_double()
             eval_ms = ctypes.c_double()
             tps = ctypes.c_double()
@@ -787,7 +818,7 @@ class BitNetEngine:
         """Release context memory."""
         if self._ctx and self._lib:
             self._lib.bitnet_free(self._ctx)
-            self._ctx = None
+        self._ctx = None
 
     def __enter__(self):
         return self

@@ -53,11 +53,25 @@ class Native:
             self.running -= 1
 
 
+def gguf(tensors, data, kind=36, end=b""):
+    """A small GGUF file with values of every shape before its list of weights."""
+    def text(value):
+        return struct.pack("<Q", len(value)) + value
+    values = [text(b"general.name") + struct.pack("<I", 8) + text(b"small"),
+              text(b"general.alignment") + struct.pack("<II", 4, 32),
+              text(b"words") + struct.pack("<IIQ", 9, 8, 2) + text(b"a") + text(b"bc"),
+              text(b"scores") + struct.pack("<IIQ", 9, 6, 3) + bytes(12), text(b"flag") + struct.pack("<I?", 7, True)]
+    head = struct.pack("<4sIQQ", b"GGUF", 3, tensors, len(values)) + b"".join(values)
+    for n in range(tensors):
+        head += text(b"weight%d" % n) + struct.pack("<IQQIQ", 2, 64, 64, kind, n * 1056)
+    return head + bytes(-len(head) % 32) + bytes(data) + end
+
+
 @pytest.fixture
 def native(tmp_path, monkeypatch):
     monkeypatch.setattr(BitNetEngine, "_load_native_library", lambda self: None)  # also where a real library is installed
     model = tmp_path / "tiny-model.gguf"
-    model.write_bytes(b"GGUF" + b"\0" * 64)
+    model.write_bytes(gguf(1, 1056))
     engine, native = BitNetEngine(BitNetConfig(model_path=str(model))), Native()
     engine._lib, engine._ctx = MagicMock(), 1
     engine._lib.bitnet_generate_stream.side_effect = native.generate
@@ -130,20 +144,6 @@ def test_unusable_stop_texts(server, stop):
     assert ask(server, {"prompt": "a", "stop": stop})[0].status == 400
 
 
-def gguf(tensors, data, kind=36, end=b""):
-    """A small GGUF file with values of every shape before its list of weights."""
-    def text(value):
-        return struct.pack("<Q", len(value)) + value
-    values = [text(b"general.name") + struct.pack("<I", 8) + text(b"small"),
-              text(b"general.alignment") + struct.pack("<II", 4, 32),
-              text(b"words") + struct.pack("<IIQ", 9, 8, 2) + text(b"a") + text(b"bc"),
-              text(b"scores") + struct.pack("<IIQ", 9, 6, 3) + bytes(12), text(b"flag") + struct.pack("<I?", 7, True)]
-    head = struct.pack("<4sIQQ", b"GGUF", 3, tensors, len(values)) + b"".join(values)
-    for n in range(tensors):
-        head += text(b"weight%d" % n) + struct.pack("<IQQIQ", 2, 64, 64, kind, n * 1056)
-    return head + bytes(-len(head) % 32) + bytes(data) + end
-
-
 @pytest.mark.parametrize("content,problem", [
     (gguf(2, 2112), None), (gguf(1, 16384, kind=0), None),
     (gguf(2, 2000), "incomplete"), (gguf(1, 16383, kind=0), "incomplete"), (gguf(2, 2112)[:150], "table of contents"),
@@ -188,6 +188,39 @@ def test_generations_never_overlap(server, native):
     for thread in threads:
         thread.join(20)
     assert len(answers) == 12 and native.overlaps == 0
+
+
+def test_the_engine_forgets_earlier_requests(native):
+    """The library keeps everything in its context: a new answer needs a new context, a conversation keeps it."""
+    engine, library = native.engine, native.engine._lib
+    engine.generate("first")
+    library.bitnet_init.assert_not_called()  # the first answer has a fresh one
+    engine.generate("second", seed=5)
+    engine.generate("third")
+    assert library.bitnet_init.call_count == library.bitnet_free.call_count == 2
+    "".join(engine.generate_stream("and more", continue_conversation=True))
+    assert library.bitnet_init.call_count == 2
+    engine.forget()
+    engine.forget()  # nothing to forget
+    assert library.bitnet_init.call_count == 3
+
+
+def test_a_conversation_that_is_too_long_starts_anew(native, caplog):
+    native.engine.config.n_ctx = 20
+    for _ in range(3):
+        "".join(native.engine.generate_stream("123456", continue_conversation=True))
+    assert native.engine._lib.bitnet_init.call_count == 1 and "starts anew" in caplog.text
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_the_server_forgets_without_waiting_for_the_next_request(server, native, stream):
+    library = native.engine._lib
+    assert ask(server, {"prompt": "secret", "stream": stream})[0].status == 200
+    end = time.time() + 5
+    while not library.bitnet_init.called and time.time() < end:
+        time.sleep(0.01)
+    assert library.bitnet_free.call_count == library.bitnet_init.call_count == 1
+    assert ask(server, {"prompt": "a"})[0].status == 200
 
 
 def test_only_pages_of_this_device_may_read_answers(server):

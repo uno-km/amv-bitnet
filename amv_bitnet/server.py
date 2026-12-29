@@ -70,6 +70,20 @@ def _generation_settings(data: Dict[str, Any]) -> Dict[str, Any]:
     return settings
 
 
+def _forget_soon(engine: BitNetEngine) -> None:
+    """Prepare the engine for the next request after an answer, so that the next client need not wait for it."""
+    def forget() -> None:
+        with ENGINE_LOCK:
+            if not STOPPING.is_set() and OpenAIHandler.engine is engine:
+                try:
+                    engine.forget()
+                except Exception as exc:  # the next request tries again and gets the error
+                    logger.error("[server] The engine could not be prepared for the next request: %s", exc)
+
+    if hasattr(engine, "forget"):
+        threading.Thread(target=forget, daemon=True).start()
+
+
 def _stop_texts(data: Dict[str, Any]) -> List[str]:
     """The texts at which an answer ends: one string or up to four, as at OpenAI."""
     stop = data.get("stop")
@@ -290,6 +304,7 @@ class OpenAIHandler(BaseHTTPRequestHandler):
                     answer.close()
                 text = "".join(parts)
                 usage = [engine.count_tokens(prompt), engine.count_tokens(text) if answer.tokens is None else answer.tokens]
+            _forget_soon(engine)
         except ConnectionError:
             raise
         except ValueError as exc:  # for example a prompt that is longer than the context
@@ -378,6 +393,8 @@ class OpenAIHandler(BaseHTTPRequestHandler):
                 end = exc
             finally:
                 output.put(end)
+            if isinstance(end, Answer):
+                _forget_soon(end._engine)
 
         threading.Thread(target=produce, daemon=True).start()
         try:
