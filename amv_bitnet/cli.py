@@ -21,12 +21,6 @@ def print_catalog_help():
     print("\n[Available Official BitNet Models]", file=sys.stderr)
     print("  1. bitnet-2b    : Microsoft BitNet 2B-4T (1.13 GB, i2_s)", file=sys.stderr)
     print("     Command      : amv-bitnet download bitnet-2b", file=sys.stderr)
-    print("  2. bitnet-large : BitNet b1.58 Large 0.7B (405 MB, Q4_0)", file=sys.stderr)
-    print("     Command      : amv-bitnet download bitnet-large", file=sys.stderr)
-    print("  3. bitnet-3b    : BitNet b1.58 3B (1.8 GB, Q4_0)", file=sys.stderr)
-    print("     Command      : amv-bitnet download bitnet-3b", file=sys.stderr)
-    print("  4. bitnet-3b-q4 : the same file as bitnet-3b", file=sys.stderr)
-    print("     Command      : amv-bitnet download bitnet-3b-q4", file=sys.stderr)
     print("\nThe official model of Microsoft: https://huggingface.co/microsoft/bitnet-b1.58-2B-4T-gguf", file=sys.stderr)
 
 
@@ -46,8 +40,6 @@ def validate_model_path_or_exit(model_path: str = None) -> str:
             "bitnet-2b-ggml-model-i2_s.gguf",
             "bitnet-b1.58-2b-i1_s.gguf",
             "bitnet-b1.58-2b-i1_m.gguf",
-            "bitnet-large.gguf",
-            "bitnet_b1_58-large.Q4_0.gguf",
         ]:
             p = cache_dir / preferred
             if p.exists() and p.is_file():
@@ -107,7 +99,11 @@ def cmd_models(args):
 
 
 def cmd_download(args):
-    download_model(args.model_name, output_dir=args.output_dir, force=args.force)
+    try:
+        download_model(args.model_name, output_dir=args.output_dir, force=args.force)
+    except (ValueError, RuntimeError, OSError) as e:
+        print(e, file=sys.stderr)
+        sys.exit(1)
 
 
 def cmd_run(args):
@@ -390,7 +386,7 @@ def _main_impl():
 
     # download
     p_dl = subparsers.add_parser("download", help="Download 1.58-bit GGUF model")
-    p_dl.add_argument("model_name", choices=list(AVAILABLE_MODELS.keys()), default="bitnet-2b", nargs="?", help="Model alias to download")
+    p_dl.add_argument("model_name", default="bitnet-2b", nargs="?", help=f"Name in the catalog: {', '.join(AVAILABLE_MODELS)}")
     p_dl.add_argument("-o", "--output-dir", default=None, help="Target download directory")
     p_dl.add_argument("--force", action="store_true", help="Force re-download even if cached")
     p_dl.set_defaults(func=cmd_download)

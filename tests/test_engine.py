@@ -79,8 +79,8 @@ class TestTermuxBitNet(unittest.TestCase):
         """Verify AVAILABLE_MODELS contains all valid aliases, HTTPS URLs, and metadata."""
         from amv_bitnet.downloader import AVAILABLE_MODELS
         self.assertIn("bitnet-2b", AVAILABLE_MODELS)
-        self.assertIn("bitnet-large", AVAILABLE_MODELS)
-        self.assertIn("bitnet-3b", AVAILABLE_MODELS)
+        # The engine loads only i2_s weights
+        self.assertTrue(all("i2_s" in m["file"] for m in AVAILABLE_MODELS.values()))
         for name, info in AVAILABLE_MODELS.items():
             self.assertTrue(info["url"].startswith("https://huggingface.co/"))
             self.assertTrue(info["file"].endswith(".gguf"))

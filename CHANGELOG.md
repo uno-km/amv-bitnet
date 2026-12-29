@@ -6,6 +6,7 @@
 
 ### Fixed
 - `instance start` of the component protocol says that there is no resident worker. It ended in a ValueError after it had noted the worker as running.
+- The catalog and the examples use a model that the engine can load. `bitnet-large` and `bitnet-3b` are Q4_0 files, which the engine always refused; they are no longer offered.
 - `amv-bitnet install` works. It always stopped with a NameError before anything was installed.
 - `serve`: one request with an unusable value (for example `"temperature": "hot"`) made every later request fail, and the settings of one client were used for the others. Settings now belong to one request, and unusable values get an answer with status 400.
 - `serve`: two streams at the same time ran on one engine context, which can corrupt memory. Generations now run one after the other.

@@ -23,34 +23,10 @@ AVAILABLE_MODELS = {
         "size_mb": 1132.8,
         "description": "Microsoft BitNet b1.58 2B (i2_s quantized, 1.13 GB) - Official Microsoft 2B Default",
     },
-    "bitnet-large": {
-        "repo": "RichardErkhov/1bitLLM_-_bitnet_b1_58-large-gguf",
-        "file": "bitnet_b1_58-large.Q4_0.gguf",
-        "url": "https://huggingface.co/RichardErkhov/1bitLLM_-_bitnet_b1_58-large-gguf/resolve/ea876eebf9f4b9e677f629ed53025d6672225251/bitnet_b1_58-large.Q4_0.gguf",
-        "size_bytes": 424124096,
-        "sha256": "3d57b354af6893583edb723e1af824c85d5fa8e260badd48db65fc99fcde7d77",
-        "size_mb": 404.5,
-        "description": "BitNet b1.58 Large 0.7B (Q4_0 quantized, 405 MB) - High Quality Lightweight Model",
-    },
-    "bitnet-3b": {
-        "repo": "RichardErkhov/1bitLLM_-_bitnet_b1_58-3B-gguf",
-        "file": "bitnet_b1_58-3B.Q4_0.gguf",
-        "url": "https://huggingface.co/RichardErkhov/1bitLLM_-_bitnet_b1_58-3B-gguf/resolve/5d9c76aed6407e62713b6f979c5d1d1c0a6a2a57/bitnet_b1_58-3B.Q4_0.gguf",
-        "size_bytes": 1923568960,
-        "sha256": "6e3ade9334da240cf599fea5f5fcdc4cf761b11dd99c98b994e558da1041d1e8",
-        "size_mb": 1834.5,
-        "description": "BitNet b1.58 3.3B (Q4_0 quantized, 1.83 GB) - High precision 3B model",
-    },
-    "bitnet-3b-q4": {
-        "repo": "RichardErkhov/1bitLLM_-_bitnet_b1_58-3B-gguf",
-        "file": "bitnet_b1_58-3B.Q4_0.gguf",
-        "url": "https://huggingface.co/RichardErkhov/1bitLLM_-_bitnet_b1_58-3B-gguf/resolve/5d9c76aed6407e62713b6f979c5d1d1c0a6a2a57/bitnet_b1_58-3B.Q4_0.gguf",
-        "size_bytes": 1923568960,
-        "sha256": "6e3ade9334da240cf599fea5f5fcdc4cf761b11dd99c98b994e558da1041d1e8",
-        "size_mb": 1834.5,
-        "description": "BitNet b1.58 3.3B (Q4_0 quantized, 1.83 GB) - High precision 3B model",
-    }
 }
+
+# In the catalog of earlier versions. The engine loads only 1.58-bit weights (i2_s), these files are Q4_0.
+UNUSABLE_MODELS = ("bitnet-large", "bitnet-3b", "bitnet-3b-q4")
 
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "termux-bitnet" / "models"
 
@@ -118,6 +94,11 @@ def download_model(model_name: str = "bitnet-2b", output_dir: Optional[Path] = N
         )
 
     clean_name = model_name.strip()
+    if clean_name in UNUSABLE_MODELS:
+        raise ValueError(
+            f"[amv-bitnet ERROR] '{clean_name}' is no longer offered: its weights are Q4_0, and the engine loads only "
+            "1.58-bit weights (i2_s).\nRun: amv-bitnet download bitnet-2b"
+        )
     if clean_name not in AVAILABLE_MODELS:
         closest = difflib.get_close_matches(clean_name.lower(), AVAILABLE_MODELS.keys(), n=1, cutoff=0.35)
         if closest:

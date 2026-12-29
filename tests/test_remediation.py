@@ -39,7 +39,7 @@ class TestTermuxBitNetRemediation(unittest.TestCase):
         err = str(ctx.exception)
         self.assertIn("Model file not found", err)
         self.assertIn("amv-bitnet download", err)
-        self.assertIn("amv-bitnet download bitnet-large", err)
+        self.assertIn("amv-bitnet download bitnet-2b", err)
 
     def test_empty_prompt_raises_value_error(self):
         """Verify that an empty or whitespace prompt strictly raises ValueError without fallback."""
@@ -82,12 +82,10 @@ class TestTermuxBitNetRemediation(unittest.TestCase):
         self.assertIn("bitnet-2b", err)
         self.assertIn("Did you mean 'bitnet-2b'?", err)
 
-        # Typo: bitnet-lg -> bitnet-large
+        # Offered before, but the engine cannot load it
         with self.assertRaises(ValueError) as ctx:
-            download_model("bitnet-lg")
-        err = str(ctx.exception)
-        self.assertIn("typo detected", err.lower())
-        self.assertIn("bitnet-large", err)
+            download_model("bitnet-large")
+        self.assertIn("no longer offered", str(ctx.exception))
 
         # Empty model name
         with self.assertRaises(ValueError) as ctx:
@@ -102,8 +100,6 @@ class TestTermuxBitNetRemediation(unittest.TestCase):
         self.assertIn("Unknown model", err)
         self.assertIn("Available verified models", err)
         self.assertIn("bitnet-2b", err)
-        self.assertIn("bitnet-large", err)
-        self.assertIn("bitnet-3b", err)
 
     def test_server_engine_uninitialized_returns_503(self):
         """Verify server handler returns HTTP 503 and JSON error payload when engine is uninitialized."""

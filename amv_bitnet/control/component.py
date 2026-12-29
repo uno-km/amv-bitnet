@@ -23,7 +23,7 @@ from ameva_component import (
 from ameva_component.control import ComponentControl
 
 # BitNet 공식 모델 목록 (기존 downloader.py AVAILABLE_MODELS 미러)
-BITNET_AVAILABLE_MODELS = ["bitnet-2b", "bitnet-large", "bitnet-3b", "bitnet-3b-q4"]
+BITNET_AVAILABLE_MODELS = ["bitnet-2b"]
 
 
 class BitNetControl(ComponentControl):

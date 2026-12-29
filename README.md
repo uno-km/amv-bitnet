@@ -24,16 +24,15 @@
 pkg install python
 pip install amv-bitnet
 amv-bitnet install                     # prebuilt engine library (libtermux_bitnet.so, CPU build)
-amv-bitnet download bitnet-large       # 405 MB
-amv-bitnet run -m ~/.cache/termux-bitnet/models/bitnet_b1_58-large.Q4_0.gguf -p "The capital of France is" -n 32
+amv-bitnet download bitnet-2b          # 1.19 GB, Microsoft BitNet b1.58 2B
+amv-bitnet run -p "The capital of France is" -n 32
 ```
 
 `run` prints the model path and the prompt, then `[Response]:` with the generated text, and at the end `Inference Speed: ... tokens/sec`.
 
-Models in the catalog (`amv-bitnet models`): `bitnet-large` (405 MB, Q4_0), `bitnet-2b` (1.13 GB, Microsoft BitNet b1.58 2B, i2_s), `bitnet-3b` / `bitnet-3b-q4` (the same 1.83 GB Q4_0 file). Without `-m`, a model found in the cache is used.
+The engine loads only GGUF files with 1.58-bit weights (`i2_s`). The catalog (`amv-bitnet models`) has one: `bitnet-2b`. The models `bitnet-large` and `bitnet-3b` of earlier versions are Q4_0 files, which the engine refuses. Without `-m`, a model found in the cache is used.
 
 ```bash
-amv-bitnet download bitnet-2b
 amv-bitnet chat
 amv-bitnet serve --host 127.0.0.1 --port 8080
 amv-bitnet benchmark
@@ -48,7 +47,7 @@ amv-bitnet info
 ```python
 from amv_bitnet import load
 
-with load("bitnet-large", device="cpu") as engine:
+with load("bitnet-2b", device="cpu") as engine:
     for token in engine.generate_stream("The capital of France is", max_tokens=32):
         print(token, end="", flush=True)
     print()
@@ -88,7 +87,7 @@ Shared options of `run`, `chat`, `serve`, `benchmark`: `-m`, `--model`, `-d`, `-
 | `info` | - |
 | `doctor` | - |
 | `models` | - |
-| `download` | `model_name` (bitnet-2b/bitnet-large/bitnet-3b/bitnet-3b-q4), `-o`, `--output-dir`, `--force` |
+| `download` | `model_name` [bitnet-2b], `-o`, `--output-dir`, `--force` |
 | `run` | shared, `-p`, `--prompt`, `-f`, `--file`, `--gpu`, `--cpu`, `-t`, `--threads` [8], `-b`, `--batch-size` [512], `-ub`, `--ubatch-size` [512], `-n`, `--n-predict` [128], `--temp` [0.7], `--top-p` [0.95], `--top-k` [40], `--min-p` [0.05], `--typical` [1.0], `--repeat-penalty` [1.15], `--repeat-last-n` [64], `--freq-penalty`, `--presence-penalty`, `-s`, `--seed`, `--system-prompt`, `-r`, `--stop`, `--chat-template` (none/chatml/llama3) [none], `--prompt-prefix` [], `--prompt-suffix` [], `--eos-token-id`, `--vocab-slice`, `--chunk-layers`, `--stream-layers`, `--rpc`, `-ts`, `--tensor-split`, `--cluster-rpc-servers`, `--cluster-split-mode`, `--cluster-tensor-split` |
 | `chat` | shared, `-t`, `--threads` [8], `-b`, `--batch-size` [512], `-ub`, `--ubatch-size` [512], `-n`, `--n-predict` [256], `--temp` [0.7], `--top-p` [0.95], `--top-k` [40], `--min-p` [0.05], `--typical` [1.0], `--repeat-penalty` [1.15], `--repeat-last-n` [64], `--freq-penalty`, `--presence-penalty`, `-s`, `--seed`, `--system-prompt`, `-r`, `--stop`, `--chat-template` (none/chatml/llama3) [none], `--prompt-prefix` [], `--prompt-suffix` [], `--eos-token-id`, `--vocab-slice`, `--chunk-layers`, `--stream-layers` |
 | `serve` | shared, `--host` [127.0.0.1], `--port` [8080], `-t`, `--threads` [4], `-b`, `--batch-size` [512], `-ub`, `--ubatch-size` [512] |

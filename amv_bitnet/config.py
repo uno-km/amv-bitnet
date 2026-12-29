@@ -68,9 +68,7 @@ class BitNetConfig:
                     "bitnet-2b-ggml-model-i2_s.gguf",
                     "bitnet-b1.58-2b-i1_s.gguf",
                     "bitnet-b1.58-2b-i1_m.gguf",
-                    "bitnet-large.gguf",
                     "bitnet_b1_58-large.i2_s.gguf",
-                    "bitnet_b1_58-large.Q4_0.gguf",
                 ]:
                     p = cache_dir / preferred
                     if p.exists() and p.is_file():

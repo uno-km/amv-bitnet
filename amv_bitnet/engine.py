@@ -84,8 +84,6 @@ class BitNetEngine:
                     f"[amv-bitnet] Model file not found at: '{expanded}'.\n"
                     f"Download a verified BitNet model using:\n"
                     f"  amv-bitnet download bitnet-2b       (Microsoft BitNet 2B-4T, 1.13 GB)\n"
-                    f"  amv-bitnet download bitnet-large    (BitNet Large 0.7B, 405 MB)\n"
-                    f"  amv-bitnet download bitnet-3b       (BitNet 3B, 1.8 GB)\n"
                 )
             self.config.model_path = expanded
 
