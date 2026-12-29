@@ -433,20 +433,10 @@ class BitNetControl(ComponentControl):
         return {"instances": [i.to_dict() for i in instances], "total": len(instances)}
 
     async def start_instance(self, request: dict) -> dict:
-        model_id = request.get("model_id", "")
-        instance_id = request.get("instance_id") or f"bitnet-worker-{int(time.time())}"
-        inst = InstanceStatus(
-            instance_id=instance_id, component_id=self.COMPONENT_ID,
-            model_id=model_id, state=InstanceState.HOT,
-            active_jobs=0, queue_depth=0, max_concurrency=1,
-            backend="arm64-bitnet", started_at=time.time(), last_heartbeat=time.time(),
-            last_error=None, control_mode=ControlMode.IN_PROCESS,
-        )
-        self._inst_reg.register(inst)
-        self._write_state()
-        # Phase 4: Heartbeat 시작 (Worker 시작 트리거)
-        self._heartbeat.start()
-        return {"instance_id": instance_id, "state": InstanceState.HOT.value}
+        """There is no resident worker, so none can be reported as started."""
+        error = OperationNotSupported(operation="start_instance", component_id=self.COMPONENT_ID)
+        error.details["reason"] = "The engine is loaded per call; use infer, or the server: amv-bitnet serve."
+        raise error
 
     async def drain_instance(self, instance_id: str) -> dict:
         from ameva_component import InstanceNotFound
@@ -470,7 +460,8 @@ class BitNetControl(ComponentControl):
     def _write_state(self, *, ready: bool | None = None, last_error: str | None = None) -> None:
         ts = now_timestamps()
         hot = [i for i in self._inst_reg.list_all() if i.state == InstanceState.HOT]
-        pid, pid_alive = self._check_pid()
+        pid_info = self._check_pid()
+        pid, pid_alive = pid_info.get("pid"), pid_info.get("alive")
         # pid_alive=None → PermissionError 등 측정 불가 → degraded 처리
         if ready is None:
             _ready = self._check_engine_binary() and pid_alive is not False
