@@ -4,46 +4,68 @@
 [![Python](https://img.shields.io/pypi/pyversions/amv-bitnet.svg?style=flat-square)](https://pypi.org/project/amv-bitnet/)
 [![License](https://img.shields.io/badge/License-Apache_2.0-004499.svg?style=flat-square)](https://github.com/uno-km/amv-bitnet)
 
-> Sovereign 1.58-Bit On-Device LLM Inference Engine with ARM64 NEON DotProd SIMD & Native Vulkan GPU Acceleration
+> Python and command line front end for running 1.58-bit (BitNet) GGUF models on Android Termux, with an OpenAI-style local server.
 
-## Installation
+## Installation and quick start
 
 ```bash
+pkg install python
 pip install amv-bitnet
+amv-bitnet install                     # prebuilt engine library (libtermux_bitnet.so, CPU build)
+amv-bitnet download bitnet-large       # 405 MB
+amv-bitnet run -m ~/.cache/termux-bitnet/models/bitnet_b1_58-large.Q4_0.gguf -p "The capital of France is" -n 32
 ```
 
-## Quickstart
+`run` prints the model path and the prompt, then `[Response]:` with the generated text, and at the end `Inference Speed: ... tokens/sec`.
+
+Models in the catalog (`amv-bitnet models`): `bitnet-large` (405 MB, Q4_0), `bitnet-2b` (1.13 GB, Microsoft BitNet b1.58 2B, i2_s), `bitnet-3b` / `bitnet-3b-q4` (the same 1.83 GB Q4_0 file). Without `-m`, a model found in the cache is used.
+
+```bash
+amv-bitnet download bitnet-2b
+amv-bitnet chat
+amv-bitnet serve --host 127.0.0.1 --port 8080
+amv-bitnet benchmark
+amv-bitnet doctor
+amv-bitnet info
+```
+
+`serve` answers `GET /health`, `GET /v1/models`, `POST /v1/chat/completions` and `POST /v1/completions`. It has no authentication and listens on all interfaces unless `--host` says otherwise. The speed printed by `benchmark` is estimated from the number of words.
+
+## Python
 
 ```python
-from amv_bitnet import BitNetEngine, BitNetConfig
+from amv_bitnet import load
 
-# 1. Initialize engine with model wrapping and GPU acceleration options
-config = BitNetConfig(
-    model_path="~/.cache/termux-bitnet/models/falcon-e-1b-instruct-i2_s.gguf",
-    device="gpu",           # "auto", "cpu", or "gpu" (Vulkan via amv-runtime)
-    n_gpu_layers=24,        # Offload 24 layers to GPU
-    chat_template="falcon", # Auto-wrapping: ChatML, Falcon, or Raw
-    chunk_layers=4,         # Prevent Mali GPU watchdog timeout
-    vocab_slice=32768,      # Save 576MB VRAM on LM Head
-    n_threads=4,
-    temperature=0.7,
-    top_p=0.95
-)
-
-# 2. Stream tokens in real time (up to 34.35 tok/s on S25, 4.46 tok/s on A53)
-with BitNetEngine(config) as engine:
-    print("[Prompt]: What is the capital of France?")
-    print("[Response]: ", end="", flush=True)
-    for token in engine.generate_stream("What is the capital of France?"):
+with load("bitnet-large", device="cpu") as engine:
+    for token in engine.generate_stream("The capital of France is", max_tokens=32):
         print(token, end="", flush=True)
     print()
-    metrics = engine.get_last_metrics()
-    print(f"Speed: {metrics.tokens_per_second:.2f} tok/s | Prompt tokens: {metrics.prompt_tokens}")
-
+    print(engine.get_last_metrics().tokens_per_second)
 ```
 
-## Description
-Executes 1.58-bit ternary quantized weights {-1, 0, +1} directly via hand-vectorized ARM64 NEON assembly kernels and native Vulkan compute shaders powered by AMEVA-Runtime. Features hallucination-prevention prompt wrapping, a dynamic zero-overhead activation dispatcher supporting Squared ReLU (Microsoft 2B) and SwiGLU (Falcon-E-1B / Falcon3-7B), GPU watchdog fence chunking, and Zero-Copy mmap streaming for 7.45B model execution on 6GB RAM smartphones.
+`load()` takes a catalog name or a GGUF path, `device`, `threads` and any `BitNetConfig` field (`n_gpu_layers`, `n_ctx`, `temperature`, `top_p`, ...). `generate()` returns the whole text as a string. The library API does not apply a chat template; the `--chat-template` option of `run` does.
+
+## GPU
+
+The library that `amv-bitnet install` downloads is a CPU build: `--device gpu` (or `vulkan`) stops with an error with it. GPU use needs `amv-runtime` (`pip install "amv-bitnet[gpu]"`) and a Vulkan build of the engine library; this was not verified for this release.
+
+## Options
+
+Shared options of `run`, `chat`, `serve`, `benchmark`: `-m`, `--model`, `-d`, `--device` (auto/gpu/vulkan/opencl/cpu) [auto], `-c`, `--ctx-size` [2048], `-ngl`, `--n-gpu-layers`, `-fa`, `--flash-attn`, `--verbose`
+
+| Command | Options [default] |
+| :--- | :--- |
+| `install` | `--force`, `-f`, `--dedicate` |
+| `info` | - |
+| `doctor` | - |
+| `models` | - |
+| `download` | `model_name` (bitnet-2b/bitnet-large/bitnet-3b/bitnet-3b-q4), `-o`, `--output-dir`, `--force` |
+| `run` | shared, `-p`, `--prompt`, `-f`, `--file`, `--gpu`, `--cpu`, `-t`, `--threads` [8], `-b`, `--batch-size` [512], `-ub`, `--ubatch-size` [512], `-n`, `--n-predict` [128], `--temp` [0.7], `--top-p` [0.95], `--top-k` [40], `--min-p` [0.05], `--typical` [1.0], `--repeat-penalty` [1.15], `--repeat-last-n` [64], `--freq-penalty`, `--presence-penalty`, `-s`, `--seed`, `--system-prompt`, `-r`, `--stop`, `--chat-template` (none/chatml/llama3) [none], `--prompt-prefix` [], `--prompt-suffix` [], `--eos-token-id`, `--vocab-slice`, `--chunk-layers`, `--stream-layers`, `--rpc`, `-ts`, `--tensor-split`, `--cluster-rpc-servers`, `--cluster-split-mode`, `--cluster-tensor-split` |
+| `chat` | shared, `-t`, `--threads` [8], `-b`, `--batch-size` [512], `-ub`, `--ubatch-size` [512], `-n`, `--n-predict` [256], `--temp` [0.7], `--top-p` [0.95], `--top-k` [40], `--min-p` [0.05], `--typical` [1.0], `--repeat-penalty` [1.15], `--repeat-last-n` [64], `--freq-penalty`, `--presence-penalty`, `-s`, `--seed`, `--system-prompt`, `-r`, `--stop`, `--chat-template` (none/chatml/llama3) [none], `--prompt-prefix` [], `--prompt-suffix` [], `--eos-token-id`, `--vocab-slice`, `--chunk-layers`, `--stream-layers` |
+| `serve` | shared, `--host` [0.0.0.0], `--port` [8080], `-t`, `--threads` [4], `-b`, `--batch-size` [512], `-ub`, `--ubatch-size` [512] |
+| `benchmark` | shared, `-t`, `--threads` [4] |
+
+`component`, `model` and `instance` commands are added when `amv-component-sdk` is installed. `chat` and `serve` do not apply `--chat-template` or the other prompt options, and `chat` does not pass `--vocab-slice`, `--chunk-layers` or `--stream-layers` on. The `--rpc`, `--tensor-split` and `--cluster-*` values are for multi-device setups and were not verified.
 
 ## Documentation
 - [Official Documentation & API Reference](https://ameva.pro/lib/bitnet/)

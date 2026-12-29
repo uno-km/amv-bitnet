@@ -16,7 +16,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --check index.js && node --check bin/cli.js && node -e \"if (require('.').moduleName !== 'amv_bitnet') process.exit(1)\""
+    "test": "node --check index.js && node --check bin/cli.js && node -e \"if (require('.').moduleName !== 'amv_bitnet') process.exit(1)\" && node tests/esm_exports.test.mjs"
   },
   "keywords": [
     "bitnet",

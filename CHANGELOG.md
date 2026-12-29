@@ -2,6 +2,9 @@
 
 ### Fixed
 - Installation hints name the packages that exist today: `amv-runtime`, `amv-cluster`, `amv-component-sdk`, `amv-device-sdk`.
+- `download --force` now downloads again; the option was ignored.
+- Node: `import { runCli } from 'amv-bitnet'` works.
+- README: commands, options and examples rewritten to what the code does (`--prompt-template`, `--act-fn` and the Falcon models do not exist in this package); benchmark claims removed.
 
 ---
 

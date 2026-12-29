@@ -109,7 +109,7 @@ def cmd_models(args):
 
 
 def cmd_download(args):
-    download_model(args.model_name, output_dir=args.output_dir)
+    download_model(args.model_name, output_dir=args.output_dir, force=args.force)
 
 
 def cmd_run(args):
