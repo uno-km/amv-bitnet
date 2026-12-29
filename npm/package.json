@@ -20,7 +20,7 @@
     "quantization",
     "neon"
   ],
-  "author": "uno-km (dev@amevafoundation.org)",
+  "author": "uno-km (amv.foundation.kr@gmail.com)",
   "license": "Apache-2.0",
   "dependencies": {
     "amv-runtime": ">=2.9.0"

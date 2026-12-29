@@ -9,7 +9,7 @@ description = "1.58-bit (i2_s) BitNet on-device inference SDK with verified ARM 
 readme = "README.md"
 license = { text = "Apache-2.0" }
 authors = [
-    { name = "uno-km", email = "dev@amevafoundation.org" }
+    { name = "uno-km", email = "amv.foundation.kr@gmail.com" }
 ]
 keywords = ["bitnet", "llm", "arm64", "termux", "quantization", "neon", "dotprod"]
 classifiers = [
