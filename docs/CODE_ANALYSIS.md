@@ -261,7 +261,7 @@ def detect_hardware() -> HardwareProfile:
 * **엔드포인트 지원**:
   - `GET /health`: 서버 헬스체크
   - `GET /v1/models`: 사용 가능한 모델 목록 반환
-  - `POST /v1/chat/completions`: 표준 챗 컴플리션 (단일 JSON 응답 및 Server-Sent Events 기반 SSE 스트리밍 `stream: true` 완벽 지원)
+  - `POST /v1/chat/completions`: 표준 챗 컴플리션 (단일 JSON 응답 및 Server-Sent Events 기반 SSE 스트리밍 `stream: true` 지원)
   - `POST /v1/completions`: 일반 텍스트 완성
 * **엄격한 에러 처리 (Fail-Fast)**:
   엔진 미초기화 시 HTTP 503 반환, 빈 메시지 입력 시 HTTP 400 JSON 규격 에러 반환.
@@ -409,4 +409,4 @@ with BitNetEngine(config) as engine:
 ---
 
 ### 결론 요약
-`amv-bitnet`은 Android Termux 및 ARM64 모바일 디바이스 상에서 **1.58비트 Ternary 가중치 모델을 ARM NEON 및 DotProd 하드웨어 수준에서 초고속으로 가속**할 수 있도록 설계된 프로덕션 레디 툴체인입니다. C++ 네이티브 연산 코어, C ABI 브릿지, Python SDK, Node.js 게이트웨이 및 OpenAI 호환 서버가 완벽히 결합되어 모바일 온디바이스 AI 파이프라인을 온전히 로컬에서 구동할 수 있습니다.
+`amv-bitnet`은 Android Termux 및 ARM64 모바일 디바이스 상에서 **1.58비트 Ternary 가중치 모델을 ARM NEON 및 DotProd 하드웨어 수준에서 초고속으로 가속**할 수 있도록 설계된 프로덕션 레디 툴체인입니다. C++ 네이티브 연산 코어, C ABI 브릿지, Python SDK, Node.js 게이트웨이 및 OpenAI 호환 서버가 결합되어 모바일 온디바이스 AI 파이프라인을 온전히 로컬에서 구동할 수 있습니다.
