@@ -14,10 +14,10 @@ import time
 import urllib.parse
 import uuid
 import threading
-from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler
 from typing import Any, Dict, Iterator, List, Optional
 
-from amv_bitnet._serverkit import ServerKit, ServerOptions
+from amv_bitnet._serverkit import ServerKit, ServerOptions, ThreadingServer
 from amv_bitnet.engine import BitNetEngine
 from amv_bitnet.config import BitNetConfig
 
@@ -409,10 +409,7 @@ class OpenAIHandler(BaseHTTPRequestHandler):
             cancelled.set()
 
 
-class BitNetServer(ThreadingHTTPServer):
-    request_queue_size = 128  # the default of 5 drops connections when many clients come at once
-    daemon_threads = True
-
+class BitNetServer(ThreadingServer):
     def handle_error(self, request, client_address) -> None:
         exc = sys.exc_info()[1]
         if isinstance(exc, (ConnectionError, TimeoutError)):
