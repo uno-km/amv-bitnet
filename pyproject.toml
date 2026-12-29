@@ -7,6 +7,7 @@ name = "amv-bitnet"
 version = "3.1.0"
 description = "1.58-bit (i2_s) BitNet on-device inference SDK with verified ARM NEON & DotProd kernels for Android Termux & ARM64"
 readme = "README.md"
+requires-python = ">=3.8"
 license = { text = "Apache-2.0" }
 authors = [
     { name = "uno-km", email = "amv.foundation.kr@gmail.com" }

@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0 OR Commercial-License
 """amv-bitnet: High-performance 1.58-bit BitNet Inference SDK for Android Termux & ARM64."""
 
+from __future__ import annotations
+
 __version__ = "3.1.0"
 
 from amv_bitnet.config import BitNetConfig, GenerationMetrics

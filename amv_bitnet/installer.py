@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0 OR Commercial-License
 """Automated Installer and Prebuilt Binary Dispatcher for amv-bitnet."""
 
+from __future__ import annotations
+
 import os
 import sys
 import shutil

@@ -14,6 +14,7 @@
 - Every request starts without the earlier ones. The engine library kept all texts in its context, so an answer could repeat what another client had written before; this also made later answers worse. All versions before this one are affected, in `serve` and in Python (`generate`, `generate_stream`). In Python, `generate_stream(..., continue_conversation=True)` goes on after the last answer, as `amv-bitnet chat` does.
 
 ### Fixed
+- The package can be imported with Python 3.8 and 3.9, and it now states the lowest version (3.8).
 - `seed` gives the same answer again. It had no effect after the first answer.
 - `amv-bitnet chat` starts anew, with a message, when a conversation no longer fits into the context.
 - `pip install "amv-bitnet[gpu]"` did not install `amv-device-sdk`, so every explicit GPU request stopped with an error. The extra now includes it, and the message names the right command.
