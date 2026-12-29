@@ -5,6 +5,7 @@ import hashlib
 import http.client
 import json
 import re
+import struct
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -15,6 +16,7 @@ import pytest
 from amv_bitnet import bytesymbols, cli, downloader
 from amv_bitnet.config import BitNetConfig
 from amv_bitnet.engine import BitNetEngine
+from amv_bitnet.gguf_check import problem_of
 from amv_bitnet.server import BitNetServer, OpenAIHandler
 
 
@@ -99,6 +101,68 @@ def test_a_bad_value_is_refused_and_does_not_stay(server, native, extra):
     assert native.temperatures == [0.1, 0.7]
 
 
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("extra,wanted,reason", [
+    ({}, "one two three", "stop"),
+    ({"stop": "two"}, "one ", "stop"),
+    ({"stop": ["zzz", " three", "wo"]}, "one t", "stop"),
+    ({"stop": "one"}, "", "stop"),
+    ({"stop": "threee"}, "one two three", "stop"),  # held back as a possible beginning, then given
+    ({"stop": None, "max_tokens": 5}, "one two three", "length"),
+])
+def test_stop_texts_and_the_reason_of_the_end(server, native, stream, extra, wanted, reason):
+    native.pieces = [b"one", b" t", b"wo", b" thr", b"ee"]
+    response, text = ask(server, {"messages": [{"role": "user", "content": "a"}], "stream": stream, **extra}, "/v1/chat/completions")
+    assert response.status == 200
+    if stream:
+        events = [json.loads(line[6:]) for line in text.split("\n\n") if line.startswith("data: {")]
+        assert "".join(e["choices"][0]["delta"].get("content", "") for e in events) == wanted
+        assert [e["choices"][0]["finish_reason"] for e in events][-1] == reason and text.endswith("data: [DONE]\n\n")
+    else:
+        data = json.loads(text)
+        assert data["choices"][0]["message"]["content"] == wanted and data["choices"][0]["finish_reason"] == reason
+        assert data["usage"]["completion_tokens"] == (5 if wanted == "one two three" else len(wanted))
+    assert ask(server, {"prompt": "a"})[0].status == 200  # the engine is free again
+
+
+@pytest.mark.parametrize("stop", [5, [""], ["a"] * 5, [1], {"a": 1}])
+def test_unusable_stop_texts(server, stop):
+    assert ask(server, {"prompt": "a", "stop": stop})[0].status == 400
+
+
+def gguf(tensors, data, kind=36, end=b""):
+    """A small GGUF file with values of every shape before its list of weights."""
+    def text(value):
+        return struct.pack("<Q", len(value)) + value
+    values = [text(b"general.name") + struct.pack("<I", 8) + text(b"small"),
+              text(b"general.alignment") + struct.pack("<II", 4, 32),
+              text(b"words") + struct.pack("<IIQ", 9, 8, 2) + text(b"a") + text(b"bc"),
+              text(b"scores") + struct.pack("<IIQ", 9, 6, 3) + bytes(12), text(b"flag") + struct.pack("<I?", 7, True)]
+    head = struct.pack("<4sIQQ", b"GGUF", 3, tensors, len(values)) + b"".join(values)
+    for n in range(tensors):
+        head += text(b"weight%d" % n) + struct.pack("<IQQIQ", 2, 64, 64, kind, n * 1056)
+    return head + bytes(-len(head) % 32) + bytes(data) + end
+
+
+@pytest.mark.parametrize("content,problem", [
+    (gguf(2, 2112), None), (gguf(1, 16384, kind=0), None),
+    (gguf(2, 2000), "incomplete"), (gguf(1, 16383, kind=0), "incomplete"), (gguf(2, 2112)[:150], "table of contents"),
+    (gguf(0, 0), "no weights"), (b"", "table of contents"), (b"<html>" + bytes(64), "not a GGUF"),
+    (struct.pack("<4sIQQ", b"GGUF", 3, 1, 1) + b"\xff" * 40, "table of contents"), (struct.pack("<4sIQQ", b"GGUF", 9, 1, 1), "version"),
+])
+def test_a_damaged_model_is_named_before_the_engine_reads_it(tmp_path, monkeypatch, content, problem):
+    path = tmp_path / "m.gguf"
+    path.write_bytes(content)
+    found = problem_of(str(path))
+    assert found is None if problem is None else problem in found
+    if problem:
+        native = MagicMock()
+        monkeypatch.setattr(BitNetEngine, "_load_native_library", lambda self: native)
+        with pytest.raises(RuntimeError, match="cannot be used.*amv-bitnet download"):
+            BitNetEngine(BitNetConfig(model_path=str(path), device="cpu"))._init_context()
+        native.bitnet_init.assert_not_called()
+
+
 @pytest.mark.parametrize("body", ["[]", "3", "{", "[" * 100000, b"\xff", {"messages": ["x"]}, {"messages": [{"content": 5}]}, {"messages": [{"role": 1, "content": "x"}]}])
 def test_unusable_bodies_get_status_400(server, body):
     assert ask(server, body, "/v1/chat/completions")[0].status == 400
@@ -132,7 +196,7 @@ def test_only_pages_of_this_device_may_read_answers(server):
 
 
 @pytest.mark.parametrize("symbols", [True, False])
-@pytest.mark.parametrize("text", ["안녕 세계", "café “x” – y\n", "plain", "😀"])
+@pytest.mark.parametrize("text", ["안녕 세계", "café “x” – y\n", "plain", "a\tb\r\n\x01", "😀"])
 def test_text_of_all_languages_reaches_the_model_and_comes_back(native, symbols, text):
     native.symbols = symbols  # False: a library that handles text itself
     form = bytesymbols.to_symbols(text) if symbols else text

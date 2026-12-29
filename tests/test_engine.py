@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR Commercial-License
 """Unit and integration test suite for amv-bitnet."""
 
+import struct
 import unittest
 from amv_bitnet import BitNetEngine, BitNetConfig, detect_hardware
 
@@ -128,7 +129,8 @@ class TestTermuxBitNet(unittest.TestCase):
         import tempfile
         from pathlib import Path
         with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
-            f.write(b"GGUF" + b"\x00" * 1024)
+            # A whole file with one weight: files without weights are refused before the engine sees them
+            f.write(struct.pack("<4sIQQQcIQIQ", b"GGUF", 3, 1, 0, 1, b"w", 1, 1, 0, 0) + b"\x00" * 1024)
             temp_model = f.name
 
         try:

@@ -237,6 +237,14 @@ class BitNetEngine:
                 self.config.device = "cpu"
                 self.config.n_gpu_layers = 0
 
+        from amv_bitnet.gguf_check import problem_of
+        problem = problem_of(self.config.model_path)  # the engine library would crash
+        if problem:
+            raise RuntimeError(
+                f"[amv-bitnet] Failed to initialize native model context: '{self.config.model_path}' cannot be used, {problem}. "
+                "Download it again: amv-bitnet download bitnet-2b --force"
+            )
+
         import unicodedata
         def _safe_encode(s: str) -> bytes:
             if not s:
@@ -592,6 +600,7 @@ class BitNetEngine:
         token_q: queue.Queue = queue.Queue()
         stop_sentinel = object()
         worker_error: List[Exception] = []
+        self.last_token_count = None  # tokens of this answer, known at its end
         abort_event = threading.Event()
         gen_token_count = 0
         decoder = bytesymbols.Decoder(self._uses_byte_symbols())
@@ -613,6 +622,7 @@ class BitNetEngine:
         def _worker():
             try:
                 result = self._lib.bitnet_generate_stream(self._ctx, safe_prompt, max_tokens, cb, None)
+                self.last_token_count = result if isinstance(result, int) and result >= 0 else None
                 rest = decoder.decode(b"", final=True)
                 if rest:
                     token_q.put(rest)

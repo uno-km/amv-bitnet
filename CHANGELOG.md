@@ -18,6 +18,9 @@
 - `serve`: one request with an unusable value (for example `"temperature": "hot"`) made every later request fail, and the settings of one client were used for the others. Settings now belong to one request, and unusable values get an answer with status 400.
 - `serve`: two streams at the same time ran on one engine context, which can corrupt memory. Generations now run one after the other.
 - `serve`: Ctrl+C ends a running answer at the next token and drops the waiting ones, and an answer stops when its client has gone.
+- `serve`: `stop` (one text or up to four) ends an answer; it was ignored. `finish_reason` is `length` when `max_tokens` ended the answer, and `usage` holds the token number that the engine counted, also for `/v1/completions`.
+- An incomplete or damaged model file is named before the engine reads it. The engine crashed on such a file and took the program with it.
+- Tabs and other control characters in a prompt reach the model as they are; the engine library made them "!".
 - A failing engine is an error. Before, the answer was empty and marked as complete, in Python, on the command line and in the server.
 - Korean and all other text outside ASCII reaches the model and is returned correctly. The engine library received every such character as "!" and returned "Ã©" for "é". The offered model is trained mostly on English; its Korean answers are often wrong.
 - `download` checks size and checksum of a pinned revision, continues an interrupted download, and refuses a second download of the same model at the same time. A cut-off file counted as complete before.

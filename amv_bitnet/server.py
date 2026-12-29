@@ -15,7 +15,7 @@ import urllib.parse
 import uuid
 import threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from amv_bitnet._serverkit import ServerKit, ServerOptions
 from amv_bitnet.engine import BitNetEngine
@@ -66,7 +66,54 @@ def _number(data: Dict[str, Any], name: str, kind: type, low: float, high: float
 def _generation_settings(data: Dict[str, Any]) -> Dict[str, Any]:
     settings = {name: _number(data, name, *limits) for name, limits in SAMPLING.items() if data.get(name) is not None}
     settings["max_tokens"] = 256 if data.get("max_tokens") is None else _number(data, "max_tokens", int, 1, MAX_TOKENS)
+    settings["stop"] = _stop_texts(data)
     return settings
+
+
+def _stop_texts(data: Dict[str, Any]) -> List[str]:
+    """The texts at which an answer ends: one string or up to four, as at OpenAI."""
+    stop = data.get("stop")
+    texts = [] if stop is None else [stop] if isinstance(stop, str) else stop
+    if not isinstance(texts, list) or len(texts) > 4 or not all(isinstance(t, str) and 0 < len(t) <= 200 for t in texts):
+        raise BadRequest("'stop' must be a text or a list of up to 4 texts, each with 1 to 200 characters.")
+    return texts
+
+
+class Answer:
+    """The pieces of one generation, up to the first stop text, and why the answer ended."""
+
+    def __init__(self, engine: BitNetEngine, prompt: str, settings: Dict[str, Any]) -> None:
+        settings = dict(settings)
+        self._stops = settings.pop("stop", [])
+        self._limit = settings["max_tokens"]
+        self._engine = engine
+        self._pieces = engine.generate_stream(prompt, **settings)
+        self.reason = "stop"
+        self.tokens: Optional[int] = None  # of the answer, if the engine counts them
+
+    def __iter__(self) -> Iterator[str]:
+        held = ""  # text that may be the beginning of a stop text
+        for piece in self._pieces:
+            held += piece
+            ends = [at for at in (held.find(s) for s in self._stops) if at >= 0]
+            if ends:
+                if min(ends):
+                    yield held[:min(ends)]
+                return
+            keep = max((n for s in self._stops for n in range(1, min(len(s), len(held) + 1)) if held.endswith(s[:n])), default=0)
+            if len(held) > keep:
+                yield held[:len(held) - keep]
+                held = held[len(held) - keep:]
+        if held:
+            yield held
+        count = getattr(self._engine, "last_token_count", None)
+        if isinstance(count, int):
+            self.tokens = count
+            self.reason = "length" if count >= self._limit else "stop"
+
+    def close(self) -> None:
+        if hasattr(self._pieces, "close"):
+            self._pieces.close()  # ends the native call
 
 
 def _text(value: Any, name: str) -> str:
@@ -233,13 +280,16 @@ class OpenAIHandler(BaseHTTPRequestHandler):
         engine = OpenAIHandler.engine
         try:
             with ENGINE_LOCK:
-                parts = []
-                for piece in engine.generate_stream(prompt, **settings):
-                    if STOPPING.is_set() or self._client_is_gone():
-                        raise ConnectionAbortedError("the client is gone or the server is shutting down")
-                    parts.append(piece)
+                parts, answer = [], Answer(engine, prompt, settings)
+                try:
+                    for piece in answer:
+                        if STOPPING.is_set() or self._client_is_gone():
+                            raise ConnectionAbortedError("the client is gone or the server is shutting down")
+                        parts.append(piece)
+                finally:
+                    answer.close()
                 text = "".join(parts)
-                usage = [max(engine.count_tokens(part), 1) for part in (prompt, text)] if chat else None
+                usage = [engine.count_tokens(prompt), engine.count_tokens(text) if answer.tokens is None else answer.tokens]
         except ConnectionError:
             raise
         except ValueError as exc:  # for example a prompt that is longer than the context
@@ -249,18 +299,17 @@ class OpenAIHandler(BaseHTTPRequestHandler):
             logger.error("[server] Inference failed: %s", exc)
             self._send_json_error(500, f"[amv-bitnet ERROR] Inference execution failed: {exc}", "internal_error")
             return
+        tokens = {"prompt_tokens": usage[0], "completion_tokens": usage[1], "total_tokens": sum(usage)}
         if chat:
-            choice = {"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}
-            tokens = {"prompt_tokens": usage[0], "completion_tokens": usage[1], "total_tokens": sum(usage)}
+            choice = {"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": answer.reason}
             self._send_json(200, {**head, "object": "chat.completion", "choices": [choice], "usage": tokens})
         else:
-            choice = {"text": text, "index": 0, "finish_reason": "stop"}
-            self._send_json(200, {**head, "object": "text_completion", "choices": [choice]})
+            choice = {"text": text, "index": 0, "finish_reason": answer.reason}
+            self._send_json(200, {**head, "object": "text_completion", "choices": [choice], "usage": tokens})
 
     def _stream(self, prompt: str, settings: Dict[str, Any], head: Dict[str, Any], chat: bool) -> None:
         """Server-sent events. The first piece is awaited, so an early failure is an ordinary error."""
-        def event(text: Optional[str]) -> bytes:
-            reason = "stop" if text is None else None
+        def event(text: Optional[str], reason: Optional[str] = None) -> bytes:
             if chat:
                 choice = {"index": 0, "delta": {} if text is None else {"content": text}, "finish_reason": reason}
             else:
@@ -281,7 +330,7 @@ class OpenAIHandler(BaseHTTPRequestHandler):
                     self._allow_local_page()
                     self.end_headers()
                     self.close_connection = True
-                self.wfile.write(event(piece) if piece else event(None) + b"data: [DONE]\n\n")
+                self.wfile.write(event(piece) if isinstance(piece, str) else event(None, piece.reason) + b"data: [DONE]\n\n")
                 self.wfile.flush()
         except (ConnectionError, TimeoutError):
             raise
@@ -300,8 +349,8 @@ class OpenAIHandler(BaseHTTPRequestHandler):
             pieces.close()
 
     @staticmethod
-    def _pieces(prompt: str, settings: Dict[str, Any]) -> Iterator[str]:
-        """The text pieces of one generation, then "" as the mark of a complete answer.
+    def _pieces(prompt: str, settings: Dict[str, Any]) -> Iterator[Any]:
+        """The text pieces of one generation, then the Answer itself as the mark of a complete one.
 
         A thread of its own reads the engine and holds the lock until the engine is done, so a slow or
         vanished client delays nobody longer than its generation takes.
@@ -310,21 +359,21 @@ class OpenAIHandler(BaseHTTPRequestHandler):
         cancelled = threading.Event()
 
         def produce() -> None:
-            end: Any = ""
+            end: Any = None
             try:
                 with ENGINE_LOCK:
                     if cancelled.is_set() or STOPPING.is_set():
                         raise ConnectionAbortedError("the server is shutting down")
-                    generation = OpenAIHandler.engine.generate_stream(prompt, **settings)
+                    generation = Answer(OpenAIHandler.engine, prompt, settings)
                     try:
                         for piece in generation:
                             if cancelled.is_set() or STOPPING.is_set():
                                 raise ConnectionAbortedError("the server is shutting down")
                             if piece:
                                 output.put(piece)
+                        end = generation
                     finally:
-                        if hasattr(generation, "close"):
-                            generation.close()  # ends the native call before the lock is free
+                        generation.close()  # ends the native call before the lock is free
             except Exception as exc:
                 end = exc
             finally:
@@ -337,7 +386,7 @@ class OpenAIHandler(BaseHTTPRequestHandler):
                 if isinstance(item, Exception):
                     raise item
                 yield item
-                if item == "":
+                if isinstance(item, Answer):
                     return
         finally:
             cancelled.set()

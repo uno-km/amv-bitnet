@@ -25,8 +25,8 @@ _BYTE = {symbol: byte for byte, symbol in _SYMBOL.items() if ord(symbol) > 127}
 
 
 def to_symbols(text: str) -> str:
-    """ASCII stays: the engine handles spaces and line breaks itself."""
-    return "".join(c if ord(c) < 128 else "".join(_SYMBOL[b] for b in c.encode("utf-8", "replace")) for c in text)
+    """Printable ASCII, spaces and line breaks stay: the engine handles them itself. Tabs are symbols too."""
+    return "".join(c if 32 <= ord(c) < 127 or c == "\n" else "".join(_SYMBOL[b] for b in c.encode("utf-8", "replace")) for c in text)
 
 
 def to_bytes(text: str) -> bytes:
