@@ -17,6 +17,7 @@ import threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from typing import Any, Dict, Iterator, Optional
 
+from amv_bitnet._serverkit import ServerKit, ServerOptions
 from amv_bitnet.engine import BitNetEngine
 from amv_bitnet.config import BitNetConfig
 
@@ -37,6 +38,17 @@ SAMPLING = {
     "seed": (int, 0, 2**32 - 1),
 }
 MAX_TOKENS = 8192
+
+
+# For the records: what a request does, and what programs ask for all the time.
+_ACTIONS = {
+    ("GET", "/v1/models"): "list the models",
+    ("POST", "/v1/chat/completions"): "chat",
+    ("POST", "/chat/completions"): "chat",
+    ("POST", "/v1/completions"): "complete a text",
+    ("POST", "/completions"): "complete a text",
+}
+_STATUS_POLLS = ("/health",)
 
 
 class BadRequest(ValueError):
@@ -355,9 +367,13 @@ def run_server(
     n_gpu_layers: int = 0,
     flash_attn: bool = False,
     verbose: bool = False,
+    options: Optional[ServerOptions] = None,
     **kwargs,
 ):
-    """Start standalone OpenAI-compatible local API server with multi-threaded request support."""
+    """Start standalone OpenAI-compatible local API server with multi-threaded request support.
+
+    ``options``: who may connect, records and connectors. Without them the server keeps no records.
+    """
     config = BitNetConfig(
         model_path=model_path,
         device=device,
@@ -369,7 +385,8 @@ def run_server(
         flash_attn=flash_attn,
         verbose=verbose,
     )
-    httpd = BitNetServer((host, port), OpenAIHandler)  # first: a port in use should not cost a model load
+    kit = ServerKit("amv-bitnet", options, _ACTIONS, _STATUS_POLLS, open_paths=("/health",)) if options is not None else None
+    httpd = BitNetServer((host, port), kit.attach(OpenAIHandler) if kit else OpenAIHandler)  # first: a port in use should not cost a model load
     try:
         engine = BitNetEngine(config)
     except BaseException:
@@ -386,18 +403,25 @@ def run_server(
     print(f"    - Health: http://{host}:{port}/health")
     print(f"    - Models: http://{host}:{port}/v1/models")
     print(f"    - Chat:   http://{host}:{port}/v1/chat/completions")
-    if host not in ("127.0.0.1", "::1", "localhost"):
+    if kit:
+        for line in kit.banner(host, httpd.server_address[1], page="/v1/models"):
+            print(f"  {line}")
+    elif host not in ("127.0.0.1", "::1", "localhost"):
         print("  There is no login: everyone on this network can use this server.")
     print("=========================================================")
 
     STOPPING.clear()
     try:
+        if kit:
+            kit.start(host, httpd.server_address[1])
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\n[amv-bitnet] Shutting down server...")
     finally:
         STOPPING.set()
         httpd.server_close()
+        if kit:
+            kit.close()
         with ENGINE_LOCK:  # a running generation still uses the context
             OpenAIHandler.engine = None
             engine.close()

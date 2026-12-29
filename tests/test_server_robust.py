@@ -52,7 +52,8 @@ class Native:
 
 
 @pytest.fixture
-def native(tmp_path):
+def native(tmp_path, monkeypatch):
+    monkeypatch.setattr(BitNetEngine, "_load_native_library", lambda self: None)  # also where a real library is installed
     model = tmp_path / "tiny-model.gguf"
     model.write_bytes(b"GGUF" + b"\0" * 64)
     engine, native = BitNetEngine(BitNetConfig(model_path=str(model))), Native()
@@ -251,3 +252,25 @@ def test_ctrl_c_is_a_message(monkeypatch, capsys):
     with pytest.raises(SystemExit) as stop:
         cli.main()
     assert stop.value.code == 130 and "Interrupted" in capsys.readouterr().err
+
+
+def test_access_options_reach_the_server(native, monkeypatch, tmp_path, capsys):
+    from amv_bitnet import server as module
+    from amv_bitnet._serverkit import ServerKit, ServerOptions
+
+    monkeypatch.setattr(OpenAIHandler, "engine", native.engine)
+    kit = ServerKit("amv-bitnet", ServerOptions(api_key="secret", log_dir=str(tmp_path)), module._ACTIONS, module._STATUS_POLLS, ("/health",))
+    httpd = BitNetServer(("127.0.0.1", 0), kit.attach(OpenAIHandler))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        port = httpd.server_address[1]
+        assert ask(port, {"prompt": "a"})[0].status == 401
+        response, text = ask(port, {"prompt": "a", "max_tokens": 3}, Authorization="Bearer secret")
+        assert response.status == 200 and "choices" in json.loads(text)
+        threading.Event().wait(0.2)
+        assert "complete a text" in capsys.readouterr().out
+        assert "complete a text" in next(tmp_path.glob("access-*.jsonl")).read_text(encoding="utf-8")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        kit.close()

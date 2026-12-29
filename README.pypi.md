@@ -28,7 +28,7 @@ amv-bitnet doctor
 amv-bitnet info
 ```
 
-`serve` answers `GET /health`, `GET /v1/models`, `POST /v1/chat/completions` and `POST /v1/completions`. It listens on this device only; `--host 0.0.0.0` opens it to the network, where everyone can use it, because there is no login. Requests are answered one after the other. The speed printed by `benchmark` is estimated from the number of words.
+`serve` answers `GET /health`, `GET /v1/models`, `POST /v1/chat/completions` and `POST /v1/completions`. It listens on this device only; `--network` opens it to other devices (see below). Requests are answered one after the other. The speed printed by `benchmark` is estimated from the number of words.
 
 ## Python
 
@@ -47,6 +47,10 @@ with load("bitnet-2b", device="cpu") as engine:
 ## GPU
 
 The library that `amv-bitnet install` downloads is a CPU build: `--device gpu` (or `vulkan`) stops with an error with it. GPU use needs `amv-runtime` (`pip install "amv-bitnet[gpu]"`) and a Vulkan build of the engine library; this was not verified for this release.
+
+## Access, records and connectors
+
+`amv-bitnet serve` serves this device only. `--network --api-key auto` opens it to other devices with a key. The terminal and a folder record who connects and what they do, and `--connector my_file.py` or `--webhook URL` add your own functions. All options: `docs/SERVER.md` in the repository, or `amv-bitnet serve --help`.
 
 ## Options
 

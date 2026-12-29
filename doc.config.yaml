@@ -2,7 +2,7 @@ name: AMV-BitNet
 lib_slug: bitnet
 package_name_pypi: amv-bitnet
 package_name_npm: amv-bitnet
-version: "v3.0.4"
+version: "v3.1.0"
 release_name: Zero-Compilation Prebuilt Provisioning & Unified Runtime
 license: Apache-2.0
 platform: Android ARM64 / NEON SIMD & Adreno/Mali Vulkan

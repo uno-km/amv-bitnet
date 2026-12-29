@@ -13,6 +13,7 @@ from amv_bitnet.config import BitNetConfig
 from amv_bitnet.engine import BitNetEngine
 from amv_bitnet.hardware import print_hardware_summary, detect_hardware
 from amv_bitnet.downloader import download_model, AVAILABLE_MODELS
+from amv_bitnet._serverkit import ServerOptionError, ServerOptions, add_server_options
 from amv_bitnet.server import run_server
 from amv_bitnet.exceptions import RuntimeRequiredError
 
@@ -279,10 +280,16 @@ def cmd_chat(args):
 
 
 def cmd_serve(args):
+    try:
+        options = ServerOptions.from_args("amv-bitnet", args)
+    except ServerOptionError as e:
+        print(f"[amv-bitnet ERROR] {e}", file=sys.stderr)
+        sys.exit(2)
     resolved_model = validate_model_path_or_exit(args.model)
     try:
         run_server(
-            host=args.host,
+            options=options,
+            host=options.host(args.host),
             port=args.port,
             model_path=resolved_model,
             device=getattr(args, "device", "auto"),
@@ -294,6 +301,9 @@ def cmd_serve(args):
             flash_attn=getattr(args, "flash_attn", False),
             verbose=getattr(args, "verbose", False),
         )
+    except ServerOptionError as e:
+        print(f"[amv-bitnet ERROR] {e}", file=sys.stderr)
+        sys.exit(2)
     except (OSError, OverflowError) as e:
         print(f"[amv-bitnet ERROR] Cannot start the server on {args.host}:{args.port}: {e}", file=sys.stderr)
         sys.exit(1)
@@ -472,7 +482,7 @@ def _main_impl():
     # serve
     p_serve = subparsers.add_parser("serve", help="Run OpenAI-compatible local API server")
     p_serve.add_argument("-m", "--model", default=None, help="Path to GGUF model binary (default: auto-discover cached model)")
-    p_serve.add_argument("--host", default="127.0.0.1", help="Address to listen on (default: this device only; 0.0.0.0 for the network, without a login)")
+    p_serve.add_argument("--host", default="127.0.0.1", help="Address to listen on (default: this device only; see --network)")
     p_serve.add_argument("--port", type=int, default=8080, help="Port number")
     p_serve.add_argument("-d", "--device", default="auto", choices=["auto", "gpu", "vulkan", "opencl", "cpu"], help="Hardware acceleration backend (default: auto)")
     p_serve.add_argument("-t", "--threads", type=int, default=4, help="Worker threads (default: 4)")
@@ -482,6 +492,7 @@ def _main_impl():
     p_serve.add_argument("-ngl", "--n-gpu-layers", type=int, default=0, help="GPU/NPU offload layers (default: 0)")
     p_serve.add_argument("-fa", "--flash-attn", action="store_true", help="Enable Flash Attention")
     p_serve.add_argument("--verbose", action="store_true", help="Enable verbose logs")
+    add_server_options(p_serve)
     p_serve.set_defaults(func=cmd_serve)
 
     # benchmark
