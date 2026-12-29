@@ -29,7 +29,7 @@ amv-bitnet doctor
 amv-bitnet info
 ```
 
-`serve` answers `GET /health`, `GET /v1/models`, `POST /v1/chat/completions` and `POST /v1/completions`. It has no authentication and listens on all interfaces unless `--host` says otherwise. The speed printed by `benchmark` is estimated from the number of words.
+`serve` answers `GET /health`, `GET /v1/models`, `POST /v1/chat/completions` and `POST /v1/completions`. It listens on this device only; `--host 0.0.0.0` opens it to the network, where everyone can use it, because there is no login. Requests are answered one after the other. The speed printed by `benchmark` is estimated from the number of words.
 
 ## Python
 
@@ -62,7 +62,7 @@ Shared options of `run`, `chat`, `serve`, `benchmark`: `-m`, `--model`, `-d`, `-
 | `download` | `model_name` (bitnet-2b/bitnet-large/bitnet-3b/bitnet-3b-q4), `-o`, `--output-dir`, `--force` |
 | `run` | shared, `-p`, `--prompt`, `-f`, `--file`, `--gpu`, `--cpu`, `-t`, `--threads` [8], `-b`, `--batch-size` [512], `-ub`, `--ubatch-size` [512], `-n`, `--n-predict` [128], `--temp` [0.7], `--top-p` [0.95], `--top-k` [40], `--min-p` [0.05], `--typical` [1.0], `--repeat-penalty` [1.15], `--repeat-last-n` [64], `--freq-penalty`, `--presence-penalty`, `-s`, `--seed`, `--system-prompt`, `-r`, `--stop`, `--chat-template` (none/chatml/llama3) [none], `--prompt-prefix` [], `--prompt-suffix` [], `--eos-token-id`, `--vocab-slice`, `--chunk-layers`, `--stream-layers`, `--rpc`, `-ts`, `--tensor-split`, `--cluster-rpc-servers`, `--cluster-split-mode`, `--cluster-tensor-split` |
 | `chat` | shared, `-t`, `--threads` [8], `-b`, `--batch-size` [512], `-ub`, `--ubatch-size` [512], `-n`, `--n-predict` [256], `--temp` [0.7], `--top-p` [0.95], `--top-k` [40], `--min-p` [0.05], `--typical` [1.0], `--repeat-penalty` [1.15], `--repeat-last-n` [64], `--freq-penalty`, `--presence-penalty`, `-s`, `--seed`, `--system-prompt`, `-r`, `--stop`, `--chat-template` (none/chatml/llama3) [none], `--prompt-prefix` [], `--prompt-suffix` [], `--eos-token-id`, `--vocab-slice`, `--chunk-layers`, `--stream-layers` |
-| `serve` | shared, `--host` [0.0.0.0], `--port` [8080], `-t`, `--threads` [4], `-b`, `--batch-size` [512], `-ub`, `--ubatch-size` [512] |
+| `serve` | shared, `--host` [127.0.0.1], `--port` [8080], `-t`, `--threads` [4], `-b`, `--batch-size` [512], `-ub`, `--ubatch-size` [512] |
 | `benchmark` | shared, `-t`, `--threads` [4] |
 
 `component`, `model` and `instance` commands are added when `amv-component-sdk` is installed. `chat` and `serve` do not apply `--chat-template` or the other prompt options, and `chat` does not pass `--vocab-slice`, `--chunk-layers` or `--stream-layers` on. The `--rpc`, `--tensor-split` and `--cluster-*` values are for multi-device setups and were not verified.

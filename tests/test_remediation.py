@@ -39,7 +39,7 @@ class TestTermuxBitNetRemediation(unittest.TestCase):
         err = str(ctx.exception)
         self.assertIn("Model file not found", err)
         self.assertIn("amv-bitnet download", err)
-        self.assertIn("huggingface.co/1bitLLM", err)
+        self.assertIn("amv-bitnet download bitnet-large", err)
 
     def test_empty_prompt_raises_value_error(self):
         """Verify that an empty or whitespace prompt strictly raises ValueError without fallback."""

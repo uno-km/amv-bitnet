@@ -1,5 +1,6 @@
 # Copyright (c) 2026 Uno Kim / AMEVA Foundation. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0 OR Commercial-License
+import contextlib
 import os
 import sys
 import difflib
@@ -11,33 +12,41 @@ import requests
 
 logger = logging.getLogger(__name__)
 
-# Verified 1.58-bit BitNet GGUF Model Registry
+# The revision is pinned, so file, size and checksum stay together. Checksums: LFS object ids of that revision.
 AVAILABLE_MODELS = {
     "bitnet-2b": {
         "repo": "microsoft/bitnet-b1.58-2B-4T-gguf",
         "file": "bitnet-2b-ggml-model-i2_s.gguf",
-        "url": "https://huggingface.co/microsoft/bitnet-b1.58-2B-4T-gguf/resolve/main/ggml-model-i2_s.gguf",
+        "url": "https://huggingface.co/microsoft/bitnet-b1.58-2B-4T-gguf/resolve/a1f2f1c765812aa8af3f6eda4a313707064bba15/ggml-model-i2_s.gguf",
+        "size_bytes": 1187801280,
+        "sha256": "4221b252fdd5fd25e15847adfeb5ee88886506ba50b8a34548374492884c2162",
         "size_mb": 1132.8,
         "description": "Microsoft BitNet b1.58 2B (i2_s quantized, 1.13 GB) - Official Microsoft 2B Default",
     },
     "bitnet-large": {
         "repo": "RichardErkhov/1bitLLM_-_bitnet_b1_58-large-gguf",
         "file": "bitnet_b1_58-large.Q4_0.gguf",
-        "url": "https://huggingface.co/RichardErkhov/1bitLLM_-_bitnet_b1_58-large-gguf/resolve/main/bitnet_b1_58-large.Q4_0.gguf",
+        "url": "https://huggingface.co/RichardErkhov/1bitLLM_-_bitnet_b1_58-large-gguf/resolve/ea876eebf9f4b9e677f629ed53025d6672225251/bitnet_b1_58-large.Q4_0.gguf",
+        "size_bytes": 424124096,
+        "sha256": "3d57b354af6893583edb723e1af824c85d5fa8e260badd48db65fc99fcde7d77",
         "size_mb": 404.5,
         "description": "BitNet b1.58 Large 0.7B (Q4_0 quantized, 405 MB) - High Quality Lightweight Model",
     },
     "bitnet-3b": {
         "repo": "RichardErkhov/1bitLLM_-_bitnet_b1_58-3B-gguf",
         "file": "bitnet_b1_58-3B.Q4_0.gguf",
-        "url": "https://huggingface.co/RichardErkhov/1bitLLM_-_bitnet_b1_58-3B-gguf/resolve/main/bitnet_b1_58-3B.Q4_0.gguf",
+        "url": "https://huggingface.co/RichardErkhov/1bitLLM_-_bitnet_b1_58-3B-gguf/resolve/5d9c76aed6407e62713b6f979c5d1d1c0a6a2a57/bitnet_b1_58-3B.Q4_0.gguf",
+        "size_bytes": 1923568960,
+        "sha256": "6e3ade9334da240cf599fea5f5fcdc4cf761b11dd99c98b994e558da1041d1e8",
         "size_mb": 1834.5,
         "description": "BitNet b1.58 3.3B (Q4_0 quantized, 1.83 GB) - High precision 3B model",
     },
     "bitnet-3b-q4": {
         "repo": "RichardErkhov/1bitLLM_-_bitnet_b1_58-3B-gguf",
         "file": "bitnet_b1_58-3B.Q4_0.gguf",
-        "url": "https://huggingface.co/RichardErkhov/1bitLLM_-_bitnet_b1_58-3B-gguf/resolve/main/bitnet_b1_58-3B.Q4_0.gguf",
+        "url": "https://huggingface.co/RichardErkhov/1bitLLM_-_bitnet_b1_58-3B-gguf/resolve/5d9c76aed6407e62713b6f979c5d1d1c0a6a2a57/bitnet_b1_58-3B.Q4_0.gguf",
+        "size_bytes": 1923568960,
+        "sha256": "6e3ade9334da240cf599fea5f5fcdc4cf761b11dd99c98b994e558da1041d1e8",
         "size_mb": 1834.5,
         "description": "BitNet b1.58 3.3B (Q4_0 quantized, 1.83 GB) - High precision 3B model",
     }
@@ -130,85 +139,78 @@ def download_model(model_name: str = "bitnet-2b", output_dir: Optional[Path] = N
     target_path = target_dir / model_info["file"]
     part_path = target_path.with_suffix(target_path.suffix + ".part")
 
-    if not force and target_path.exists() and verify_model_file(target_path):
-        sz_mb = target_path.stat().st_size / (1024 * 1024)
-        print(f"[amv-bitnet] Valid model already cached at: {target_path} ({sz_mb:.1f} MB)")
-        return target_path
+    if not force and target_path.exists():
+        if target_path.stat().st_size == model_info["size_bytes"] and verify_model_file(target_path):
+            print(f"[amv-bitnet] Model already cached at: {target_path} ({model_info['size_bytes'] / 1024 / 1024:.1f} MB)")
+            return target_path
+        print(f"[amv-bitnet] {target_path} is incomplete or not this model; downloading it again.")
 
-    url = model_info["url"]
-    print(f"[amv-bitnet] Downloading {model_info['description']}...")
-    print(f"[amv-bitnet] Remote URL : {url}")
+    with _download_lock(part_path):
+        return _download_verified(model_name, model_info, part_path, target_path, force)
+
+
+@contextlib.contextmanager
+def _download_lock(part_path: Path):
+    """Two downloads of one model would write into the same file."""
+    lock = part_path.with_suffix(".lock").open("a+b")
     try:
-        from amv_bitnet import __version__
-        ua_version = __version__
-    except Exception:
-        ua_version = "unknown"
-    headers = {"User-Agent": f"amv-bitnet/{ua_version} (Android; ARM64)"}
-    downloaded = 0
-    mode = "wb"
-
-    if part_path.exists() and not force:
-        downloaded = part_path.stat().st_size
-        headers["Range"] = f"bytes={downloaded}-"
-        mode = "ab"
-
-    try:
-        response = requests.get(url, headers=headers, stream=True, timeout=30)
-        if response.status_code == 416:  # Range Not Satisfiable -> already complete
-            if verify_model_file(part_path):
-                os.replace(part_path, target_path)
-                return target_path
+        try:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
             else:
-                downloaded = 0
-                mode = "wb"
-                headers.pop("Range", None)
-                response = requests.get(url, headers={"User-Agent": f"amv-bitnet/{ua_version} (Android; ARM64)"}, stream=True, timeout=30)
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError(f"[amv-bitnet ERROR] Another download of this model is running ({part_path}).") from exc
+        yield
+    finally:
+        lock.close()  # also releases the lock; the empty file stays
 
-        if response.status_code not in (200, 206):
-            err_snip = response.text[:200].strip()
-            raise RuntimeError(
-                f"[ERROR: AMEVA-BITNET-E005] Failed to download model from '{url}'. "
-                f"HTTP {response.status_code}: {err_snip}"
-            )
 
-        if response.status_code == 206:
-            mode = "ab"
-            total_size = int(response.headers.get("content-length", 0)) + downloaded
-        else:
-            mode = "wb"
-            downloaded = 0
-            total_size = int(response.headers.get("content-length", 0))
+def _download_verified(model_name: str, model_info: dict, part_path: Path, target_path: Path, force: bool) -> Path:
+    """Download with resume into part_path; it gets its final name only with the right checksum."""
+    from amv_bitnet import __version__
+    size = model_info["size_bytes"]
+    if force or (part_path.exists() and part_path.stat().st_size > size):
+        part_path.unlink(missing_ok=True)
+    downloaded = part_path.stat().st_size if part_path.exists() else 0
 
-        chunk_size = 1024 * 1024  # 1MB buffer
-
-        with open(part_path, mode) as f:
-            for chunk in response.iter_content(chunk_size=chunk_size):
-                if chunk:
-                    f.write(chunk)
-                    downloaded += len(chunk)
-                    if total_size > 0:
-                        percent = (downloaded / total_size) * 100
-                        mb_done = downloaded / (1024 * 1024)
-                        mb_total = total_size / (1024 * 1024)
-                        sys.stdout.write(f"\r  [Progress]: [{percent:6.2f}%] ({mb_done:6.1f}/{mb_total:6.1f} MB)")
+    print(f"[amv-bitnet] Downloading {model_info['description']}...")
+    print(f"[amv-bitnet] Remote URL : {model_info['url']}")
+    try:
+        if downloaded < size:
+            headers = {"User-Agent": f"amv-bitnet/{__version__} (Android; ARM64)"}
+            if downloaded:
+                headers["Range"] = f"bytes={downloaded}-"
+            with requests.get(model_info["url"], headers=headers, stream=True, timeout=30) as response:
+                if response.status_code not in (200, 206):
+                    raise RuntimeError(f"HTTP {response.status_code}: {response.text[:200].strip()}")
+                resumed = response.status_code == 206
+                if not resumed:
+                    downloaded = 0
+                with open(part_path, "ab" if resumed else "wb") as f:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        f.write(chunk)
+                        downloaded += len(chunk)
+                        if downloaded > size:
+                            break
+                        sys.stdout.write(f"\r  [Progress]: [{downloaded / size * 100:6.2f}%] ({downloaded / 1024 / 1024:6.1f}/{size / 1024 / 1024:6.1f} MB)")
                         sys.stdout.flush()
-
-        # Fail-fast verification of downloaded GGUF file
-        if not verify_model_file(part_path):
-            if part_path.exists():
-                part_path.unlink()
-            raise RuntimeError(
-                f"[ERROR: AMEVA-BITNET-E006] Downloaded model '{part_path}' is corrupted or not a valid GGUF model."
-            )
-
-        os.replace(part_path, target_path)
-        print(f"\n[amv-bitnet] Download successfully verified and completed: {target_path}")
-        return target_path
-    except Exception as e:
-        if part_path.exists() and not verify_model_file(part_path):
+            print()
+        if downloaded < size:
+            raise RuntimeError(f"the connection ended after {downloaded} of {size} bytes; run the command again to go on")
+        print("[amv-bitnet] Checking the checksum...")
+        if downloaded > size or not verify_file_sha256(part_path, model_info["sha256"]):
             part_path.unlink(missing_ok=True)
-        raise RuntimeError(f"Failed to download model '{model_name}': {e}") from e
+            raise RuntimeError("the file does not match its checksum and was removed")
+    except (requests.RequestException, OSError, RuntimeError) as e:
+        raise RuntimeError(f"[ERROR: AMEVA-BITNET-E005] Failed to download model '{model_name}': {e}") from e
 
+    os.replace(part_path, target_path)
+    print(f"[amv-bitnet] Download verified and completed: {target_path}")
+    return target_path
 
 
 def resolve_model_path(model_name: str = "bitnet-2b") -> Path:

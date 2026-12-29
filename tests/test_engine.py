@@ -422,9 +422,11 @@ class TestTermuxBitNet(unittest.TestCase):
             # Execute with dynamic kwargs overrides
             list(engine.generate_stream("What is 1.58-bit LLM?", max_tokens=16, temperature=0.2, top_p=0.85))
 
-            # Verify kwargs updated config
-            self.assertEqual(engine.config.temperature, 0.2)
-            self.assertEqual(engine.config.top_p, 0.85)
+            # The values reach the engine for this call and do not stay for the next one
+            params = mock_lib.bitnet_set_params.call_args[0][1]._obj
+            self.assertAlmostEqual(params.temperature, 0.2, places=5)
+            self.assertAlmostEqual(params.top_p, 0.85, places=5)
+            self.assertEqual((engine.config.temperature, engine.config.top_p), (0.7, 0.95))
 
             # Verify bitnet_set_params was called with updated params
             self.assertTrue(mock_lib.bitnet_set_params.called)

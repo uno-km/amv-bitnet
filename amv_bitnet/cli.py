@@ -21,15 +21,13 @@ def print_catalog_help():
     print("\n[Available Official BitNet Models]", file=sys.stderr)
     print("  1. bitnet-2b    : Microsoft BitNet 2B-4T (1.13 GB, i2_s)", file=sys.stderr)
     print("     Command      : amv-bitnet download bitnet-2b", file=sys.stderr)
-    print("  2. bitnet-large : BitNet b1.58 Large 0.7B (700 MB, i2_s)", file=sys.stderr)
+    print("  2. bitnet-large : BitNet b1.58 Large 0.7B (405 MB, Q4_0)", file=sys.stderr)
     print("     Command      : amv-bitnet download bitnet-large", file=sys.stderr)
-    print("  3. bitnet-3b    : BitNet b1.58 3B (2.4 GB, i2_s)", file=sys.stderr)
+    print("  3. bitnet-3b    : BitNet b1.58 3B (1.8 GB, Q4_0)", file=sys.stderr)
     print("     Command      : amv-bitnet download bitnet-3b", file=sys.stderr)
-    print("  4. bitnet-3b-q4 : BitNet b1.58 3B Q4_K_M (1.8 GB)", file=sys.stderr)
+    print("  4. bitnet-3b-q4 : the same file as bitnet-3b", file=sys.stderr)
     print("     Command      : amv-bitnet download bitnet-3b-q4", file=sys.stderr)
-    print("\nOfficial Hugging Face Repositories:", file=sys.stderr)
-    print("  - https://huggingface.co/1bitLLM/bitnet_b1_58-large-GGUF", file=sys.stderr)
-    print("  - https://huggingface.co/1bitLLM/bitnet_b1_58-3B-GGUF", file=sys.stderr)
+    print("\nThe official model of Microsoft: https://huggingface.co/microsoft/bitnet-b1.58-2B-4T-gguf", file=sys.stderr)
 
 
 def validate_model_path_or_exit(model_path: str = None) -> str:
@@ -120,8 +118,12 @@ def cmd_run(args):
         if not os.path.isfile(file_path):
             print(f"[amv-bitnet ERROR] Prompt file not found: '{file_path}'", file=sys.stderr)
             sys.exit(2)
-        with open(file_path, "r", encoding="utf-8") as f:
-            prompt_text = f.read()
+        try:
+            with open(file_path, "r", encoding="utf-8") as f:
+                prompt_text = f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"[amv-bitnet ERROR] Cannot read the prompt file (UTF-8 text is needed): {e}", file=sys.stderr)
+            sys.exit(2)
 
     if not prompt_text or not prompt_text.strip():
         print("[amv-bitnet ERROR] No input prompt specified. Use -p / --prompt \"<text>\" or -f / --file <path>.", file=sys.stderr)
@@ -282,20 +284,23 @@ def cmd_chat(args):
 
 def cmd_serve(args):
     resolved_model = validate_model_path_or_exit(args.model)
-    run_server(
-        host=args.host,
-        port=args.port,
-        model_path=resolved_model,
-        device=getattr(args, "device", "auto"),
-        n_threads=getattr(args, "threads", 4),
-        n_ctx=getattr(args, "ctx_size", 2048),
-        n_batch=getattr(args, "batch_size", 512),
-        n_ubatch=getattr(args, "ubatch_size", 512),
-        n_gpu_layers=getattr(args, "n_gpu_layers", 0),
-        flash_attn=getattr(args, "flash_attn", False),
-        verbose=getattr(args, "verbose", False),
-    )
-
+    try:
+        run_server(
+            host=args.host,
+            port=args.port,
+            model_path=resolved_model,
+            device=getattr(args, "device", "auto"),
+            n_threads=getattr(args, "threads", 4),
+            n_ctx=getattr(args, "ctx_size", 2048),
+            n_batch=getattr(args, "batch_size", 512),
+            n_ubatch=getattr(args, "ubatch_size", 512),
+            n_gpu_layers=getattr(args, "n_gpu_layers", 0),
+            flash_attn=getattr(args, "flash_attn", False),
+            verbose=getattr(args, "verbose", False),
+        )
+    except (OSError, OverflowError) as e:
+        print(f"[amv-bitnet ERROR] Cannot start the server on {args.host}:{args.port}: {e}", file=sys.stderr)
+        sys.exit(1)
 
 def cmd_benchmark(args):
     resolved_model = validate_model_path_or_exit(args.model)
@@ -468,7 +473,7 @@ def _main_impl():
     # serve
     p_serve = subparsers.add_parser("serve", help="Run OpenAI-compatible local API server")
     p_serve.add_argument("-m", "--model", default=None, help="Path to GGUF model binary (default: auto-discover cached model)")
-    p_serve.add_argument("--host", default="0.0.0.0", help="Binding host")
+    p_serve.add_argument("--host", default="127.0.0.1", help="Address to listen on (default: this device only; 0.0.0.0 for the network, without a login)")
     p_serve.add_argument("--port", type=int, default=8080, help="Port number")
     p_serve.add_argument("-d", "--device", default="auto", choices=["auto", "gpu", "vulkan", "opencl", "cpu"], help="Hardware acceleration backend (default: auto)")
     p_serve.add_argument("-t", "--threads", type=int, default=4, help="Worker threads (default: 4)")
@@ -508,7 +513,6 @@ def _main_impl():
         from amv_bitnet.control import BitNetControl
         dispatch_protocol(args, BitNetControl())
     elif args.command in ("component", "model", "instance"):
-        import sys
         print("[ERROR] amv-component-sdk not installed.", file=sys.stderr)
         sys.exit(1)
     else:

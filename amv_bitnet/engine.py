@@ -2,11 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0 OR Commercial-License
 """High-level Python SDK Engine for BitNet 1.58-bit (i2_s) inference (Strict Fail-Fast Architecture)."""
 
+import codecs
+import dataclasses
 import os
 import sys
 import subprocess
 import ctypes
 import logging
+import tempfile
+import threading
 from typing import Generator, Optional, List, Tuple, Any
 from pathlib import Path
 
@@ -80,9 +84,8 @@ class BitNetEngine:
                     f"[amv-bitnet] Model file not found at: '{expanded}'.\n"
                     f"Download a verified BitNet model using:\n"
                     f"  amv-bitnet download bitnet-2b       (Microsoft BitNet 2B-4T, 1.13 GB)\n"
-                    f"  amv-bitnet download bitnet-large    (BitNet Large 0.7B, 700 MB)\n"
-                    f"  amv-bitnet download bitnet-3b       (BitNet 3B, 2.4 GB)\n"
-                    f"Or visit Hugging Face: https://huggingface.co/1bitLLM/bitnet_b1_58-large-GGUF"
+                    f"  amv-bitnet download bitnet-large    (BitNet Large 0.7B, 405 MB)\n"
+                    f"  amv-bitnet download bitnet-3b       (BitNet 3B, 1.8 GB)\n"
                 )
             self.config.model_path = expanded
 
@@ -327,25 +330,31 @@ class BitNetEngine:
         if not prompt or not prompt.strip():
             raise ValueError("[amv-bitnet] Prompt cannot be empty. Please provide a valid prompt string.")
 
-        target_max_tokens = self.config.n_predict if max_tokens is None else max_tokens
-        safe_max_tokens = max(1, min(int(target_max_tokens), 8192))
+        # Settings of this call only: the engine object is shared by all requests of the server.
+        overrides = {k: v for k, v in kwargs.items() if v is not None}
+        unknown = sorted(set(overrides) - {f.name for f in dataclasses.fields(self.config)})
+        if unknown:
+            raise TypeError(f"[amv-bitnet] Unknown generation settings: {', '.join(unknown)}")
+        cfg = dataclasses.replace(self.config, **overrides)
 
-        # Dynamically apply parameter overrides if supplied
-        for k, v in kwargs.items():
-            if hasattr(self.config, k) and v is not None:
-                setattr(self.config, k, v)
+        target_max_tokens = int(cfg.n_predict if max_tokens is None else max_tokens)
+        if target_max_tokens < 1:
+            raise ValueError(f"[amv-bitnet] max_tokens must be at least 1, got {target_max_tokens}.")
+        safe_max_tokens = min(target_max_tokens, 8192)
+        if safe_max_tokens < target_max_tokens:
+            logger.warning("max_tokens %d is above the limit; %d is used.", target_max_tokens, safe_max_tokens)
 
         cli_bin = self._find_bitnet_cli_binary()
         has_valid_model = bool(self.config.model_path and os.path.isfile(self.config.model_path))
 
         # Backend selection logic: In-process Native C ABI (Priority 1) or CLI binary (Secondary/Explicit)
         # Note: If distributed RPC is configured, exclusively route to CLI binary supporting multi-node RPC sockets
-        if (self.config.rpc or kwargs.get("rpc")) and cli_bin and has_valid_model:
-            yield from self._generate_stream_cli(prompt, safe_max_tokens, cli_bin)
+        if cfg.rpc and cli_bin and has_valid_model:
+            yield from self._generate_stream_cli(prompt, safe_max_tokens, cli_bin, cfg)
         elif self._lib:
-            yield from self._generate_stream_native(prompt, safe_max_tokens)
+            yield from self._generate_stream_native(prompt, safe_max_tokens, cfg)
         elif cli_bin and has_valid_model:
-            yield from self._generate_stream_cli(prompt, safe_max_tokens, cli_bin)
+            yield from self._generate_stream_cli(prompt, safe_max_tokens, cli_bin, cfg)
         else:
             raise BitNetEngineNotFound(
                 "[amv-bitnet] [FAIL-FAST] Native BitNet C++ runtime library is not loaded.\n"
@@ -354,56 +363,58 @@ class BitNetEngine:
                 "Or verify your ARM64 device environment."
             )
 
-    def _generate_stream_cli(self, prompt: str, max_tokens: int, cli_bin: str) -> Generator[str, None, None]:
+    def _generate_stream_cli(
+        self, prompt: str, max_tokens: int, cli_bin: str, cfg: Optional[BitNetConfig] = None
+    ) -> Generator[str, None, None]:
         """Execute inference stream via standalone native CLI binary."""
-        import subprocess
         import time
+        cfg = cfg or self.config
 
         cmd = [
             cli_bin,
-            "-m", self.config.model_path,
+            "-m", cfg.model_path,
             "-p", prompt,
             "-n", str(max_tokens),
-            "-t", str(self.config.n_threads),
-            "-c", str(self.config.n_ctx if self.config.n_ctx > 0 else 512),
-            "-b", str(self.config.n_batch if self.config.n_batch > 0 else 512),
-            "-ub", str(self.config.n_ubatch if self.config.n_ubatch > 0 else 512),
-            "--temp", str(self.config.temperature),
-            "--top-p", str(self.config.top_p),
-            "--top-k", str(self.config.top_k),
-            "--min-p", str(self.config.min_p),
-            "--typical", str(self.config.typical_p),
-            "--repeat-penalty", str(self.config.repeat_penalty),
-            "--repeat-last-n", str(self.config.repeat_last_n),
-            "--freq-penalty", str(self.config.frequency_penalty),
-            "--presence-penalty", str(self.config.presence_penalty),
+            "-t", str(cfg.n_threads),
+            "-c", str(cfg.n_ctx if cfg.n_ctx > 0 else 512),
+            "-b", str(cfg.n_batch if cfg.n_batch > 0 else 512),
+            "-ub", str(cfg.n_ubatch if cfg.n_ubatch > 0 else 512),
+            "--temp", str(cfg.temperature),
+            "--top-p", str(cfg.top_p),
+            "--top-k", str(cfg.top_k),
+            "--min-p", str(cfg.min_p),
+            "--typical", str(cfg.typical_p),
+            "--repeat-penalty", str(cfg.repeat_penalty),
+            "--repeat-last-n", str(cfg.repeat_last_n),
+            "--freq-penalty", str(cfg.frequency_penalty),
+            "--presence-penalty", str(cfg.presence_penalty),
             "--simple-io",
             "--no-warmup",
         ]
-        if self.config.seed != 0:
-            cmd.extend(["-s", str(self.config.seed)])
-        if self.config.n_gpu_layers > 0:
-            cmd.extend(["-ngl", str(self.config.n_gpu_layers)])
-        if self.config.device in ("vulkan", "gpu"):
+        if cfg.seed != 0:
+            cmd.extend(["-s", str(cfg.seed)])
+        if cfg.n_gpu_layers > 0:
+            cmd.extend(["-ngl", str(cfg.n_gpu_layers)])
+        if cfg.device in ("vulkan", "gpu"):
             cmd.extend(["--device", "vulkan"])
-        if self.config.flash_attn:
+        if cfg.flash_attn:
             cmd.append("-fa")
-        if self.config.system_prompt:
-            cmd.extend(["--system-prompt", self.config.system_prompt])
-        if self.config.stop_tokens:
-            for st in self.config.stop_tokens.split(","):
+        if cfg.system_prompt:
+            cmd.extend(["--system-prompt", cfg.system_prompt])
+        if cfg.stop_tokens:
+            for st in cfg.stop_tokens.split(","):
                 st = st.strip()
                 if st:
                     cmd.extend(["-r", st])
         # Cluster Distributed Inference Routing & Pre-Flight Verification
-        cluster_rpc = self.config.cluster_rpc_servers or self.config.rpc
+        cluster_rpc = cfg.cluster_rpc_servers or cfg.rpc
         if cluster_rpc:
             parsed_servers = parse_cluster_rpc_spec(cluster_rpc)
             if parsed_servers:
                 verify_rpc_cluster_nodes(parsed_servers)
                 cmd.extend(["--rpc", ",".join(parsed_servers)])
 
-        cluster_ts = self.config.cluster_tensor_split or self.config.tensor_split
+        cluster_ts = cfg.cluster_tensor_split or cfg.tensor_split
         if cluster_ts:
             cmd.extend(["--tensor-split", str(cluster_ts).strip()])
 
@@ -433,7 +444,9 @@ class BitNetEngine:
         proc = None
         has_yielded = False
         clean_tokens = []
-        prompt_token_count = self.count_tokens(prompt)
+        # Only the shared library can count tokens; 0 means unknown.
+        prompt_token_count = self.count_tokens(prompt) if self._lib else 0
+        errors = tempfile.TemporaryFile()
         t0 = time.time()
 
         try:
@@ -441,7 +454,7 @@ class BitNetEngine:
                 cmd,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stderr=errors,  # a file: an unread pipe stops the engine when it is full
                 text=True,
                 bufsize=1,
                 encoding="utf-8",
@@ -481,11 +494,16 @@ class BitNetEngine:
                     has_yielded = True
                     yield chunk
 
-            proc.wait(timeout=5)
+            returncode = proc.wait(timeout=5)
+            if returncode != 0:
+                errors.seek(0, os.SEEK_END)
+                errors.seek(max(0, errors.tell() - 2000))
+                reason = errors.read().decode("utf-8", "replace").strip()
+                raise RuntimeError(f"the engine ended with code {returncode}: {reason or 'no message'}")
             t1 = time.time()
             elapsed_sec = max(t1 - t0, 0.001)
             full_text = "".join(clean_tokens)
-            token_count = self.count_tokens(full_text)
+            token_count = self.count_tokens(full_text) if self._lib else 0
             tps = token_count / elapsed_sec
             self._last_metrics = GenerationMetrics(
                 prompt_tokens=prompt_token_count,
@@ -495,17 +513,6 @@ class BitNetEngine:
                 total_time_ms=elapsed_sec * 1000.0,
             )
         except Exception as e:
-            if proc and proc.poll() is None:
-                try:
-                    proc.kill()
-                    proc.wait(timeout=2)
-                except OSError as _kill_err:
-                    import logging
-                    logging.getLogger("amv_bitnet").warning(
-                        "[amv-bitnet] Failed to kill inference process pid=%s: %s",
-                        getattr(proc, 'pid', 'unknown'), _kill_err,
-                    )
-
             # 토큰이 이미 yield된 경우 부분 결과 오염 방지를 위해 즉시 실패
             if has_yielded:
                 raise RuntimeError(
@@ -513,15 +520,28 @@ class BitNetEngine:
                 ) from e
 
             raise RuntimeError(f"[amv-bitnet] [FAIL-FAST] CLI inference failed: {e}") from e
+        finally:
+            # Also when the caller stops reading early: the engine must not go on alone.
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=2)
+                except (OSError, subprocess.TimeoutExpired) as _kill_err:
+                    logger.warning("[amv-bitnet] Failed to end inference process pid=%s: %s", proc.pid, _kill_err)
+            if proc is not None and proc.stdout is not None:
+                proc.stdout.close()
+            errors.close()
 
 
 
-    def _generate_stream_native(self, prompt: str, max_tokens: int) -> Generator[str, None, None]:
+    def _generate_stream_native(
+        self, prompt: str, max_tokens: int, cfg: Optional[BitNetConfig] = None
+    ) -> Generator[str, None, None]:
         """Execute inference stream via in-process C ABI shared library with real-time token yielding."""
         import time
         import unicodedata
         import queue
-        import threading
+        cfg = cfg or self.config
 
         if not self._lib:
             raise BitNetEngineNotFound("Native BitNet C++ runtime library is not loaded.")
@@ -529,7 +549,12 @@ class BitNetEngine:
         if not self._ctx:
             self._init_context()
 
-        prompt_token_count = self.count_tokens(prompt) if self._ctx else len(prompt.split())
+        prompt_token_count = self.count_tokens(prompt)
+        if cfg.n_ctx > 0 and prompt_token_count >= cfg.n_ctx:
+            raise ValueError(
+                f"[amv-bitnet] The prompt has {prompt_token_count} tokens, but the context holds {cfg.n_ctx}. "
+                "Shorten the prompt or raise the context size."
+            )
 
         # Synchronize dynamic hyperparameters into active C context
         if self._lib and hasattr(self._lib, "bitnet_set_params") and self._ctx:
@@ -537,28 +562,28 @@ class BitNetEngine:
             c_params.model_path = self._c_model_path
             c_params.system_prompt = self._c_system_prompt
             c_params.stop_tokens = self._c_stop_tokens
-            c_params.n_threads = int(self.config.n_threads if self.config.n_threads is not None else 4)
-            c_params.n_ctx = int(self.config.n_ctx if self.config.n_ctx is not None else 2048)
-            c_params.n_batch = int(self.config.n_batch if self.config.n_batch is not None else 512)
-            c_params.n_ubatch = int(self.config.n_ubatch if self.config.n_ubatch is not None else 512)
+            c_params.n_threads = int(cfg.n_threads if cfg.n_threads is not None else 4)
+            c_params.n_ctx = int(cfg.n_ctx if cfg.n_ctx is not None else 2048)
+            c_params.n_batch = int(cfg.n_batch if cfg.n_batch is not None else 512)
+            c_params.n_ubatch = int(cfg.n_ubatch if cfg.n_ubatch is not None else 512)
             c_params.n_predict = int(max_tokens)
-            c_params.top_k = int(self.config.top_k if self.config.top_k is not None else 40)
-            c_params.repeat_last_n = int(self.config.repeat_last_n if self.config.repeat_last_n is not None else 64)
-            c_params.n_gpu_layers = int(self.config.n_gpu_layers if self.config.n_gpu_layers is not None else 0)
-            c_params.seed = int(self.config.seed if self.config.seed is not None else 0)
-            c_params.temperature = float(self.config.temperature if self.config.temperature is not None else 0.7)
-            c_params.top_p = float(self.config.top_p if self.config.top_p is not None else 0.95)
-            c_params.min_p = float(self.config.min_p if self.config.min_p is not None else 0.05)
-            c_params.typical_p = float(self.config.typical_p if self.config.typical_p is not None else 1.0)
-            c_params.repeat_penalty = float(self.config.repeat_penalty if self.config.repeat_penalty is not None else 1.15)
-            c_params.frequency_penalty = float(self.config.frequency_penalty if self.config.frequency_penalty is not None else 0.0)
-            c_params.presence_penalty = float(self.config.presence_penalty if self.config.presence_penalty is not None else 0.0)
-            c_params.flash_attn = bool(self.config.flash_attn)
-            c_params.verbose = bool(self.config.verbose)
-            c_params.eos_token_id = int(self.config.eos_token_id if self.config.eos_token_id is not None else -1)
-            c_params.vocab_slice = int(getattr(self.config, "vocab_slice", 0) or 0)
-            c_params.chunk_layers = int(getattr(self.config, "chunk_layers", 0) or 0)
-            c_params.stream_layers = int(getattr(self.config, "stream_layers", 0) or 0)
+            c_params.top_k = int(cfg.top_k if cfg.top_k is not None else 40)
+            c_params.repeat_last_n = int(cfg.repeat_last_n if cfg.repeat_last_n is not None else 64)
+            c_params.n_gpu_layers = int(cfg.n_gpu_layers if cfg.n_gpu_layers is not None else 0)
+            c_params.seed = int(cfg.seed if cfg.seed is not None else 0)
+            c_params.temperature = float(cfg.temperature if cfg.temperature is not None else 0.7)
+            c_params.top_p = float(cfg.top_p if cfg.top_p is not None else 0.95)
+            c_params.min_p = float(cfg.min_p if cfg.min_p is not None else 0.05)
+            c_params.typical_p = float(cfg.typical_p if cfg.typical_p is not None else 1.0)
+            c_params.repeat_penalty = float(cfg.repeat_penalty if cfg.repeat_penalty is not None else 1.15)
+            c_params.frequency_penalty = float(cfg.frequency_penalty if cfg.frequency_penalty is not None else 0.0)
+            c_params.presence_penalty = float(cfg.presence_penalty if cfg.presence_penalty is not None else 0.0)
+            c_params.flash_attn = bool(cfg.flash_attn)
+            c_params.verbose = bool(cfg.verbose)
+            c_params.eos_token_id = int(cfg.eos_token_id if cfg.eos_token_id is not None else -1)
+            c_params.vocab_slice = int(getattr(cfg, "vocab_slice", 0) or 0)
+            c_params.chunk_layers = int(getattr(cfg, "chunk_layers", 0) or 0)
+            c_params.stream_layers = int(getattr(cfg, "stream_layers", 0) or 0)
             self._lib.bitnet_set_params(self._ctx, ctypes.byref(c_params))
 
         safe_prompt = unicodedata.normalize("NFC", prompt).encode("utf-8", errors="replace")
@@ -567,13 +592,16 @@ class BitNetEngine:
         worker_error: List[Exception] = []
         abort_event = threading.Event()
         gen_token_count = 0
+        # One character, for example a Korean syllable, can be spread over several tokens.
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
 
         def _callback(token_str: bytes, token_id: int, user_data: int) -> bool:
             if abort_event.is_set():
                 return False
             if token_str:
-                text = token_str.decode("utf-8", errors="ignore")
-                token_q.put(text)
+                text = decoder.decode(token_str)
+                if text:
+                    token_q.put(text)
             return True
 
         cb = STREAM_CB_TYPE(_callback)
@@ -583,7 +611,12 @@ class BitNetEngine:
 
         def _worker():
             try:
-                self._lib.bitnet_generate_stream(self._ctx, safe_prompt, max_tokens, cb, None)
+                result = self._lib.bitnet_generate_stream(self._ctx, safe_prompt, max_tokens, cb, None)
+                rest = decoder.decode(b"", final=True)
+                if rest:
+                    token_q.put(rest)
+                if result < 0 and not abort_event.is_set():  # otherwise the number of tokens
+                    raise RuntimeError(f"the engine failed with code {result}")
             except Exception as ex:
                 worker_error.append(ex)
             finally:
@@ -601,7 +634,9 @@ class BitNetEngine:
                 yield item
         finally:
             abort_event.set()
-            worker_thread.join(timeout=2.0)
+            # Until the native call has returned, nothing else may use the context or free the callback.
+            while worker_thread.is_alive():
+                worker_thread.join(timeout=1.0)
             self._active_stream_cb = None
 
         if worker_error:

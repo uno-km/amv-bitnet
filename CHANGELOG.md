@@ -1,6 +1,17 @@
 # v3.0.4 (2026-12-29) — Exact version strings and current package names
 
+### Changed
+- `serve` listens on this device only. Use `--host 0.0.0.0` for the network. Other web sites can no longer read answers of the server through a visitor's browser.
+- The server names the loaded model file in its answers instead of always `bitnet-b1.58-2b-4t`.
+
 ### Fixed
+- `amv-bitnet install` works. It always stopped with a NameError before anything was installed.
+- `serve`: one request with an unusable value (for example `"temperature": "hot"`) made every later request fail, and the settings of one client were used for the others. Settings now belong to one request, and unusable values get an answer with status 400.
+- `serve`: two streams at the same time ran on one engine context, which can corrupt memory. Generations now run one after the other.
+- A failing engine is an error. Before, the answer was empty and marked as complete, in Python, on the command line and in the server.
+- Characters that are split over several tokens, common in Korean, are no longer lost.
+- `download` checks size and checksum of a pinned revision, continues an interrupted download, and refuses a second download of the same model at the same time. A cut-off file counted as complete before.
+- `max_tokens` below 1 and prompts longer than the context are errors; 1 was used instead.
 - Installation hints name the packages that exist today: `amv-runtime`, `amv-cluster`, `amv-component-sdk`, `amv-device-sdk`.
 - `download --force` now downloads again; the option was ignored.
 - Node: `import { runCli } from 'amv-bitnet'` works.

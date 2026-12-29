@@ -3,55 +3,106 @@
 """Zero-dependency, OpenAI-compatible local HTTP server for amv-bitnet."""
 
 import json
+import logging
+import math
+import os
+import queue
+import sys
 import time
+import urllib.parse
 import uuid
 import threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from typing import Optional
+from typing import Any, Dict, Iterator, Optional
 
 from amv_bitnet.engine import BitNetEngine
 from amv_bitnet.config import BitNetConfig
 
+logger = logging.getLogger("amv_bitnet.server")
+
+# The native engine has one context: one generation at a time, from its start to its end.
 ENGINE_LOCK = threading.Lock()
+
+# name: (type, lowest, highest)
+SAMPLING = {
+    "temperature": (float, 0.0, 5.0),
+    "top_p": (float, 0.0, 1.0),
+    "min_p": (float, 0.0, 1.0),
+    "repeat_penalty": (float, 0.0, 10.0),
+    "top_k": (int, 0, 1_000_000),
+    "seed": (int, 0, 2**32 - 1),
+}
+MAX_TOKENS = 8192
+
+
+class BadRequest(ValueError):
+    """A request that cannot be answered; the text goes to the client."""
+
+
+def _number(data: Dict[str, Any], name: str, kind: type, low: float, high: float):
+    value = data[name]
+    usable = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not usable or (kind is int and value != int(value)) or not low <= value <= high:
+        raise BadRequest(f"'{name}' must be {'a whole number' if kind is int else 'a number'} from {low:g} to {high:g}.")
+    return kind(value)
+
+
+def _generation_settings(data: Dict[str, Any]) -> Dict[str, Any]:
+    settings = {name: _number(data, name, *limits) for name, limits in SAMPLING.items() if data.get(name) is not None}
+    settings["max_tokens"] = 256 if data.get("max_tokens") is None else _number(data, "max_tokens", int, 1, MAX_TOKENS)
+    return settings
+
+
+def _text(value: Any, name: str) -> str:
+    """Text of a message: a string, or the text parts of an OpenAI content list."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list) and all(isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str) for p in value):
+        return "".join(p["text"] for p in value)
+    raise BadRequest(f"'{name}' must be text.")
 
 
 class OpenAIHandler(BaseHTTPRequestHandler):
     engine: Optional[BitNetEngine] = None
+    MODEL_ID = "bitnet"  # run_server() sets the name of the loaded file
+    MAX_REQUEST_SIZE = 10 * 1024 * 1024  # 10 MB Payload Guard
+    timeout = 60  # seconds without a byte from the client; otherwise it holds its thread for ever
 
-    def _set_headers(self, status=200, content_type="application/json"):
+    def _allow_local_page(self) -> None:
+        """Pages of this device may read the answers; other web sites may not use the engine of a visitor."""
+        origin = self.headers.get("Origin")
+        if origin and urllib.parse.urlsplit(origin).hostname in ("localhost", "127.0.0.1", "::1"):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+
+    def _set_headers(self, status=200, content_type="application/json", length: Optional[int] = None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Access-Control-Allow-Origin", "*")
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+        self._allow_local_page()
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
         self.end_headers()
+
+    def _send_json(self, status: int, obj: Any) -> None:
+        body = json.dumps(obj).encode("utf-8")
+        self._set_headers(status, length=len(body))
+        self.wfile.write(body)
 
     def do_OPTIONS(self):
         self._set_headers(204)
 
     def do_GET(self):
         if self.path == "/health":
-            self._set_headers(200)
-            self.wfile.write(json.dumps({"status": "healthy", "service": "amv-bitnet"}).encode("utf-8"))
+            self._send_json(200, {"status": "healthy", "service": "amv-bitnet"})
         elif self.path in ("/v1/models", "/models"):
-            self._set_headers(200)
-            data = {
-                "object": "list",
-                "data": [
-                    {
-                        "id": "bitnet-b1.58-2b-4t",
-                        "object": "model",
-                        "created": int(time.time()),
-                        "owned_by": "uno-km",
-                    }
-                ]
-            }
-            self.wfile.write(json.dumps(data).encode("utf-8"))
+            model = {"id": self.MODEL_ID, "object": "model", "created": int(time.time()), "owned_by": "uno-km"}
+            self._send_json(200, {"object": "list", "data": [model]})
         else:
-            self._set_headers(404)
-            self.wfile.write(json.dumps({"error": "Not Found"}).encode("utf-8"))
-
-    MAX_REQUEST_SIZE = 10 * 1024 * 1024  # 10 MB Payload Guard
+            self._send_json(404, {"error": "Not Found"})
 
     def do_POST(self):
         try:
@@ -68,12 +119,18 @@ class OpenAIHandler(BaseHTTPRequestHandler):
             self._send_json_error(400, "[amv-bitnet ERROR] Content-Length cannot be negative.", "invalid_request_error")
             return
 
-        body = self.rfile.read(content_length)
+        try:
+            body = self.rfile.read(content_length)
+        except TimeoutError:
+            self.close_connection = True
+            return
 
         try:
             req_data = json.loads(body.decode("utf-8"))
-        except Exception:
-            self._send_json_error(400, "[amv-bitnet ERROR] Invalid JSON body", "invalid_request_error")
+        except (ValueError, RecursionError):
+            req_data = None
+        if not isinstance(req_data, dict):
+            self._send_json_error(400, "[amv-bitnet ERROR] Invalid JSON body: an object is required.", "invalid_request_error")
             return
 
         if self.path in ("/v1/chat/completions", "/chat/completions"):
@@ -81,21 +138,43 @@ class OpenAIHandler(BaseHTTPRequestHandler):
         elif self.path in ("/v1/completions", "/completions"):
             self._handle_completions(req_data)
         else:
-            self._set_headers(404)
-            self.wfile.write(json.dumps({"error": "Endpoint Not Found"}).encode("utf-8"))
+            self._send_json(404, {"error": "Endpoint Not Found"})
 
     def _send_json_error(self, status_code: int, message: str, error_type: str = "invalid_request_error"):
-        self._set_headers(status_code)
-        err_payload = {
-            "error": {
-                "message": message,
-                "type": error_type,
-                "code": status_code,
-            }
-        }
-        self.wfile.write(json.dumps(err_payload).encode("utf-8"))
+        self.close_connection = True  # the rest of the request may be unread
+        self._send_json(status_code, {"error": {"message": message, "type": error_type, "code": status_code}})
 
     def _handle_chat_completions(self, data):
+        self._answer(data, self._chat_prompt, chat=True)
+
+    def _handle_completions(self, data):
+        self._answer(data, self._completion_prompt, chat=False)
+
+    @staticmethod
+    def _chat_prompt(data: Dict[str, Any]) -> str:
+        messages = data.get("messages")
+        if not messages or not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
+            raise BadRequest("'messages' field is required and must be a non-empty array of message objects.")
+        lines, has_content = [], False
+        for message in messages:
+            role = message.get("role", "user")
+            if not isinstance(role, str):
+                raise BadRequest("'role' must be text.")
+            content = _text(message.get("content"), "content")
+            has_content = has_content or bool(content.strip())
+            lines.append(f"{role.capitalize()}: {content}")
+        if not has_content:
+            raise BadRequest("Messages cannot be all empty. Please provide valid message text.")
+        return "\n".join([*lines, "Assistant: "])
+
+    @staticmethod
+    def _completion_prompt(data: Dict[str, Any]) -> str:
+        prompt = _text(data.get("prompt"), "prompt")
+        if not prompt.strip():
+            raise BadRequest("'prompt' field cannot be empty. Please provide valid text input.")
+        return prompt
+
+    def _answer(self, data: Dict[str, Any], build_prompt, chat: bool) -> None:
         if not OpenAIHandler.engine:
             self._send_json_error(
                 503,
@@ -105,324 +184,148 @@ class OpenAIHandler(BaseHTTPRequestHandler):
                 "service_unavailable"
             )
             return
-
-        messages = data.get("messages", [])
-        if not messages or not isinstance(messages, list):
-            self._send_json_error(
-                400,
-                "[amv-bitnet ERROR] 'messages' field is required and must be a non-empty array of message objects.",
-                "invalid_request_error"
-            )
+        try:
+            prompt = build_prompt(data)
+            settings = _generation_settings(data)
+        except BadRequest as exc:
+            self._send_json_error(400, f"[amv-bitnet ERROR] {exc}", "invalid_request_error")
             return
 
-        stream = data.get("stream", False)
-        max_tokens = data.get("max_tokens", 256)
-        extra_kwargs = {}
-        for param in ("temperature", "top_p", "top_k", "min_p", "repeat_penalty", "seed"):
-            if param in data and data[param] is not None:
-                extra_kwargs[param] = data[param]
+        head = {
+            "id": f"{'chatcmpl' if chat else 'cmpl'}-{uuid.uuid4().hex[:12]}",
+            "created": int(time.time()),
+            "model": self.MODEL_ID,
+        }
+        try:
+            if data.get("stream"):
+                self._stream(prompt, settings, head, chat)
+            else:
+                self._whole(prompt, settings, head, chat)
+        except (ConnectionError, TimeoutError) as exc:
+            self.close_connection = True
+            logger.debug("[server] Client went away: %s", exc)
 
-        # Reconstruct full conversation prompt
-        prompt_lines = []
-        has_content = False
-        for msg in messages:
-            role = msg.get("role", "user")
-            content = msg.get("content", "")
-            if content and str(content).strip():
-                has_content = True
-            prompt_lines.append(f"{role.capitalize()}: {content}")
-        prompt_lines.append("Assistant: ")
-        prompt = "\n".join(prompt_lines)
-
-        if not has_content:
-            self._send_json_error(
-                400,
-                "[amv-bitnet ERROR] Messages cannot be all empty. Please provide valid message text.",
-                "invalid_request_error"
-            )
+    def _whole(self, prompt: str, settings: Dict[str, Any], head: Dict[str, Any], chat: bool) -> None:
+        engine = OpenAIHandler.engine
+        try:
+            with ENGINE_LOCK:
+                text = engine.generate(prompt, **settings)
+                usage = [max(engine.count_tokens(part), 1) for part in (prompt, text)] if chat else None
+        except ValueError as exc:  # for example a prompt that is longer than the context
+            self._send_json_error(400, f"[amv-bitnet ERROR] {exc}", "invalid_request_error")
             return
-
-        req_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
-        created = int(time.time())
-
-        if stream:
-            headers_sent = False
-            try:
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "keep-alive")
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.end_headers()
-                headers_sent = True
-
-                import queue
-
-                token_queue = queue.Queue(maxsize=32)
-                cancel_event = threading.Event()
-                worker_done = threading.Event()
-                worker_err = []
-
-                def _stream_producer():
-                    try:
-                        stream_gen = None
-                        with ENGINE_LOCK:
-                            stream_gen = OpenAIHandler.engine.generate_stream(prompt, max_tokens=max_tokens, **extra_kwargs)
-
-                        while not cancel_event.is_set():
-                            chunk = None
-                            with ENGINE_LOCK:
-                                try:
-                                    chunk = next(stream_gen)
-                                except StopIteration:
-                                    break
-                                except Exception as ge:
-                                    worker_err.append(ge)
-                                    break
-
-                            if chunk is not None:
-                                while not cancel_event.is_set():
-                                    try:
-                                        token_queue.put(chunk, timeout=0.05)
-                                        break
-                                    except queue.Full:
-                                        continue
-                    except Exception as pe:
-                        worker_err.append(pe)
-                    finally:
-                        worker_done.set()
-
-                prod_thread = threading.Thread(target=_stream_producer, daemon=True)
-                prod_thread.start()
-
-                try:
-                    while True:
-                        try:
-                            chunk = token_queue.get(timeout=0.05)
-                            chunk_obj = {
-                                "id": req_id,
-                                "object": "chat.completion.chunk",
-                                "created": created,
-                                "model": "bitnet-b1.58-2b-4t",
-                                "choices": [
-                                    {"index": 0, "delta": {"content": chunk}, "finish_reason": None}
-                                ]
-                            }
-                            self.wfile.write(f"data: {json.dumps(chunk_obj)}\n\n".encode("utf-8"))
-                            self.wfile.flush()
-                        except queue.Empty:
-                            if worker_done.is_set() and token_queue.empty():
-                                break
-                            if worker_err:
-                                raise worker_err[0]
-
-                    done_obj = {
-                        "id": req_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": "bitnet-b1.58-2b-4t",
-                        "choices": [
-                            {"index": 0, "delta": {}, "finish_reason": "stop"}
-                        ]
-                    }
-                    self.wfile.write(f"data: {json.dumps(done_obj)}\n\ndata: [DONE]\n\n".encode("utf-8"))
-                    self.wfile.flush()
-                finally:
-                    cancel_event.set() # Stop producer thread and release ENGINE_LOCK deterministically
-            except (BrokenPipeError, ConnectionResetError) as _client_disc:
-                # Client disconnected prematurely
-                import logging
-                logging.getLogger("amv_bitnet.server").debug(
-                    "[server] Client disconnected during streaming: %s", _client_disc
-                )
-            except Exception as e:
-                if not headers_sent:
-                    self._send_json_error(500, f"[amv-bitnet ERROR] Inference execution failed: {e}", "internal_error")
-                else:
-                    try:
-                        err_chunk = {"error": {"message": str(e), "type": "internal_error", "code": 500}}
-                        self.wfile.write(f"data: {json.dumps(err_chunk)}\n\n".encode("utf-8"))
-                        self.wfile.flush()
-                    except (BrokenPipeError, ConnectionResetError, OSError) as _flush_err:
-                        # 클라이언트가 이미 연결 해제 — 오류 chunk 전송 불가.
-                        # 메인 오류(e)는 이미 로깅된 상태이므로 연결 실패만 debug 기록.
-                        import logging
-                        logging.getLogger("amv_bitnet.server").debug(
-                            "[server] Cannot flush error chunk to client (disconnected): %s", _flush_err
-                        )
-
+        except Exception as exc:
+            logger.error("[server] Inference failed: %s", exc)
+            self._send_json_error(500, f"[amv-bitnet ERROR] Inference execution failed: {exc}", "internal_error")
+            return
+        if chat:
+            choice = {"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}
+            tokens = {"prompt_tokens": usage[0], "completion_tokens": usage[1], "total_tokens": sum(usage)}
+            self._send_json(200, {**head, "object": "chat.completion", "choices": [choice], "usage": tokens})
         else:
+            choice = {"text": text, "index": 0, "finish_reason": "stop"}
+            self._send_json(200, {**head, "object": "text_completion", "choices": [choice]})
+
+    def _stream(self, prompt: str, settings: Dict[str, Any], head: Dict[str, Any], chat: bool) -> None:
+        """Server-sent events. The first piece is awaited, so an early failure is an ordinary error."""
+        def event(text: Optional[str]) -> bytes:
+            reason = "stop" if text is None else None
+            if chat:
+                choice = {"index": 0, "delta": {} if text is None else {"content": text}, "finish_reason": reason}
+            else:
+                choice = {"text": text or "", "index": 0, "finish_reason": reason}
+            obj = {**head, "object": "chat.completion.chunk" if chat else "text_completion", "choices": [choice]}
+            return f"data: {json.dumps(obj)}\n\n".encode("utf-8")
+
+        started = False
+        pieces = self._pieces(prompt, settings)
+        try:
+            for piece in pieces:
+                if not started:
+                    started = True
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Connection", "close")
+                    self._allow_local_page()
+                    self.end_headers()
+                    self.close_connection = True
+                self.wfile.write(event(piece) if piece else event(None) + b"data: [DONE]\n\n")
+                self.wfile.flush()
+        except (ConnectionError, TimeoutError):
+            raise
+        except Exception as exc:
+            wrong_request = isinstance(exc, ValueError)
+            status, kind = (400, "invalid_request_error") if wrong_request else (500, "internal_error")
+            if not wrong_request:
+                logger.error("[server] Inference failed: %s", exc)
+            if not started:
+                self._send_json_error(status, f"[amv-bitnet ERROR] Inference execution failed: {exc}", kind)
+            else:
+                error = {"error": {"message": str(exc), "type": kind, "code": status}}
+                self.wfile.write(f"data: {json.dumps(error)}\n\n".encode("utf-8"))
+                self.wfile.flush()
+        finally:
+            pieces.close()
+
+    @staticmethod
+    def _pieces(prompt: str, settings: Dict[str, Any]) -> Iterator[str]:
+        """The text pieces of one generation, then "" as the mark of a complete answer.
+
+        A thread of its own reads the engine and holds the lock until the engine is done, so a slow or
+        vanished client delays nobody longer than its generation takes.
+        """
+        output: "queue.Queue[Any]" = queue.Queue()  # bounded by max_tokens
+        cancelled = threading.Event()
+
+        def produce() -> None:
+            end: Any = ""
             try:
                 with ENGINE_LOCK:
-                    full_response = OpenAIHandler.engine.generate(prompt, max_tokens=max_tokens, **extra_kwargs)
-                self._set_headers(200)
-                
-                # Accurate token metrics via engine.count_tokens
-                p_tokens = max(OpenAIHandler.engine.count_tokens(prompt), 1)
-                c_tokens = max(OpenAIHandler.engine.count_tokens(full_response), 1)
-
-                resp_obj = {
-                    "id": req_id,
-                    "object": "chat.completion",
-                    "created": created,
-                    "model": "bitnet-b1.58-2b-4t",
-                    "choices": [
-                        {
-                            "index": 0,
-                            "message": {"role": "assistant", "content": full_response},
-                            "finish_reason": "stop"
-                        }
-                    ],
-                    "usage": {
-                        "prompt_tokens": p_tokens,
-                        "completion_tokens": c_tokens,
-                        "total_tokens": p_tokens + c_tokens
-                    }
-                }
-                self.wfile.write(json.dumps(resp_obj).encode("utf-8"))
-            except Exception as e:
-                self._send_json_error(500, f"[amv-bitnet ERROR] Inference execution failed: {e}", "internal_error")
-
-    def _handle_completions(self, data):
-        if not OpenAIHandler.engine:
-            self._send_json_error(
-                503,
-                "[amv-bitnet ERROR] BitNet engine is not initialized.\n"
-                "Please start the server with a valid model: amv-bitnet serve -m <model_path>",
-                "service_unavailable"
-            )
-            return
-
-        prompt = data.get("prompt", "")
-        if not prompt or not str(prompt).strip():
-            self._send_json_error(
-                400,
-                "[amv-bitnet ERROR] 'prompt' field cannot be empty. Please provide valid text input.",
-                "invalid_request_error"
-            )
-            return
-
-        stream = data.get("stream", False)
-        max_tokens = data.get("max_tokens", 256)
-        extra_kwargs = {}
-        for param in ("temperature", "top_p", "top_k", "min_p", "repeat_penalty", "seed"):
-            if param in data and data[param] is not None:
-                extra_kwargs[param] = data[param]
-
-        req_id = f"cmpl-{uuid.uuid4().hex[:12]}"
-        created = int(time.time())
-
-        if stream:
-            headers_sent = False
-            try:
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "keep-alive")
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.end_headers()
-                headers_sent = True
-
-                import queue
-
-                token_queue = queue.Queue(maxsize=32)
-                cancel_event = threading.Event()
-                worker_done = threading.Event()
-                worker_err = []
-
-                def _stream_producer():
+                    if cancelled.is_set():
+                        return
+                    generation = OpenAIHandler.engine.generate_stream(prompt, **settings)
                     try:
-                        stream_gen = None
-                        with ENGINE_LOCK:
-                            stream_gen = OpenAIHandler.engine.generate_stream(prompt, max_tokens=max_tokens, **extra_kwargs)
-
-                        while not cancel_event.is_set():
-                            chunk = None
-                            with ENGINE_LOCK:
-                                try:
-                                    chunk = next(stream_gen)
-                                except StopIteration:
-                                    break
-                                except Exception as ge:
-                                    worker_err.append(ge)
-                                    break
-
-                            if chunk is not None:
-                                while not cancel_event.is_set():
-                                    try:
-                                        token_queue.put(chunk, timeout=0.05)
-                                        break
-                                    except queue.Full:
-                                        continue
-                    except Exception as pe:
-                        worker_err.append(pe)
+                        for piece in generation:
+                            if cancelled.is_set():
+                                return
+                            if piece:
+                                output.put(piece)
                     finally:
-                        worker_done.set()
+                        if hasattr(generation, "close"):
+                            generation.close()  # ends the native call before the lock is free
+            except Exception as exc:
+                end = exc
+            finally:
+                output.put(end)
 
-                prod_thread = threading.Thread(target=_stream_producer, daemon=True)
-                prod_thread.start()
+        threading.Thread(target=produce, daemon=True).start()
+        try:
+            while True:
+                item = output.get()
+                if isinstance(item, Exception):
+                    raise item
+                yield item
+                if item == "":
+                    return
+        finally:
+            cancelled.set()
 
-                try:
-                    while True:
-                        try:
-                            chunk = token_queue.get(timeout=0.05)
-                            chunk_obj = {
-                                "id": req_id,
-                                "object": "text_completion",
-                                "created": created,
-                                "model": "bitnet-b1.58-2b-4t",
-                                "choices": [{"text": chunk, "index": 0, "finish_reason": None}],
-                            }
-                            self.wfile.write(f"data: {json.dumps(chunk_obj)}\n\n".encode("utf-8"))
-                            self.wfile.flush()
-                        except queue.Empty:
-                            if worker_done.is_set():
-                                break
 
-                    final_chunk = {
-                        "id": req_id,
-                        "object": "text_completion",
-                        "created": created,
-                        "model": "bitnet-b1.58-2b-4t",
-                        "choices": [{"text": "", "index": 0, "finish_reason": "stop"}],
-                    }
-                    self.wfile.write(f"data: {json.dumps(final_chunk)}\n\n".encode("utf-8"))
-                    self.wfile.write(b"data: [DONE]\n\n")
-                    self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
-                    cancel_event.set()
-                finally:
-                    cancel_event.set()
-                    prod_thread.join(timeout=2.0)
-            except Exception as e:
-                if not headers_sent:
-                    self._send_json_error(500, f"[amv-bitnet ERROR] Streaming failure: {e}", "internal_error")
-                else:
-                    try:
-                        err_chunk = {"error": {"message": str(e), "type": "internal_error", "code": 500}}
-                        self.wfile.write(f"data: {json.dumps(err_chunk)}\n\n".encode("utf-8"))
-                        self.wfile.flush()
-                    except (BrokenPipeError, ConnectionResetError, OSError):
-                        pass
+class BitNetServer(ThreadingHTTPServer):
+    request_queue_size = 128  # the default of 5 drops connections when many clients come at once
+    daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionError, TimeoutError)):
+            logger.debug("[server] Connection of %s ended: %s", client_address, exc)
         else:
-            try:
-                with ENGINE_LOCK:
-                    full_response = OpenAIHandler.engine.generate(prompt, max_tokens=max_tokens, **extra_kwargs)
-                resp_obj = {
-                    "id": req_id,
-                    "object": "text_completion",
-                    "created": created,
-                    "model": "bitnet-b1.58-2b-4t",
-                    "choices": [{"text": full_response, "index": 0, "finish_reason": "stop"}]
-                }
-                self._set_headers(200)
-                self.wfile.write(json.dumps(resp_obj).encode("utf-8"))
-            except Exception as e:
-                self._send_json_error(500, f"[amv-bitnet ERROR] Inference execution failed: {e}", "internal_error")
+            logger.error("[server] Request of %s failed", client_address, exc_info=exc)
 
 
 def run_server(
-    host: str = "0.0.0.0",
+    host: str = "127.0.0.1",
     port: int = 8080,
     model_path: str = "",
     device: str = "auto",
@@ -447,20 +350,25 @@ def run_server(
         flash_attn=flash_attn,
         verbose=verbose,
     )
-    engine = BitNetEngine(config)
+    httpd = BitNetServer((host, port), OpenAIHandler)  # first: a port in use should not cost a model load
+    try:
+        engine = BitNetEngine(config)
+    except BaseException:
+        httpd.server_close()
+        raise
     OpenAIHandler.engine = engine
-
-    server_address = (host, port)
-    httpd = ThreadingHTTPServer(server_address, OpenAIHandler)
+    OpenAIHandler.MODEL_ID = os.path.splitext(os.path.basename(config.model_path))[0] or "bitnet"
 
     print("=========================================================")
     print(f"  amv-bitnet OpenAI API Server running on {host}:{port}")
     print(f"  Backend: {config.device} (layers: {config.n_gpu_layers}) | Threads: {config.n_threads} | Context: {config.n_ctx}")
-    print(f"  Concurrency: Multi-threaded (ThreadingHTTPServer + Engine Lock)")
-    print(f"  Endpoints:")
+    print("  Requests are answered one after the other: the engine has one context.")
+    print("  Endpoints:")
     print(f"    - Health: http://{host}:{port}/health")
     print(f"    - Models: http://{host}:{port}/v1/models")
     print(f"    - Chat:   http://{host}:{port}/v1/chat/completions")
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        print("  There is no login: everyone on this network can use this server.")
     print("=========================================================")
 
     try:
@@ -468,6 +376,8 @@ def run_server(
     except KeyboardInterrupt:
         print("\n[amv-bitnet] Shutting down server...")
     finally:
-        engine.close()
         httpd.server_close()
+        with ENGINE_LOCK:  # a running generation still uses the context
+            OpenAIHandler.engine = None
+            engine.close()
 
