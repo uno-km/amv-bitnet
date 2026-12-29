@@ -113,7 +113,7 @@ All metrics represent physically measured ground truth under unrooted Android Te
 
 Our engineering team maintains an active upstream track record solving systemic defects across global AI repositories:
 
-* **Foundation Research Monograph**: [AOSF-TR-2026-BITNET-TERNARY-02: Root Cause Analysis of Ternary Numerical Collapse and Dynamic Activation Engine](https://uno-km.vercel.app/labs/?menu=research-papers)
+* **Foundation Research Monograph**: [AOSF-TR-2026-BITNET-TERNARY-02: Root Cause Analysis of Ternary Numerical Collapse and Dynamic Activation Engine](https://ameva.pro/labs/?menu=research-papers)
 * **[microsoft/BitNet #551](https://github.com/microsoft/BitNet/pull/551)**: Resolved ARM QK=128 stride memory layout desynchronization, curing word salad and GGGG infinite repetition bugs across ARM Ampere and x86 CPUs.
 * **[microsoft/BitNet #624](https://github.com/microsoft/BitNet/pull/624)**: Completed the 1x4_32W parallel NEON `sdot` hardware acceleration kernel and automated Android Termux build detection.
 * **[ggml-org/whisper.cpp #4089](https://github.com/ggml-org/whisper.cpp/pull/4089)**: Engineered mobile heterogeneous GPU-Encoder / CPU-Decoder split-mode architecture, cooling mobile CPU thermal load by 84%.
@@ -144,4 +144,4 @@ npm install -g termux-bitnet @ameva/runtime
 curl -sSL https://raw.githubusercontent.com/uno-km/termux-bitnet/main/install.sh | bash
 ```
 
-**Official Documentation Portal**: [https://uno-km.vercel.app/lib/bitnet/](https://uno-km.vercel.app/lib/bitnet/)
+**Official Documentation Portal**: [https://ameva.pro/lib/bitnet/](https://ameva.pro/lib/bitnet/)

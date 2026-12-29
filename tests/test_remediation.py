@@ -226,6 +226,9 @@ class TestTermuxBitNetRemediation(unittest.TestCase):
         with patch("setuptools.setup"):
             spec.loader.exec_module(setup_mod)
 
+        if not hasattr(setup_mod, "CMakeExtension"):
+            self.skipTest("setup.py compiles nothing any more: the native library is downloaded prebuilt")
+
         cmake_ext = setup_mod.CMakeExtension("amv_bitnet._libtermux_bitnet", sourcedir="non_existent_dir")
         builder = setup_mod.CMakeBuild.__new__(setup_mod.CMakeBuild)
         builder.build_temp = str(Path(__file__).parent / "_test_build_temp")

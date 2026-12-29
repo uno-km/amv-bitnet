@@ -22,7 +22,7 @@
 ## What's New in v2.2.0 — Zero-Compilation Prebuilt Provisioning & Unified Runtime
 
 - Added instant-on auto-provisioning of prebuilt libtermux_bitnet.so on first load without local compilation.
-- Unified 1.58-bit ternary GPU shader dispatch through ameva-runtime HAL.
+- Unified 1.58-bit ternary GPU shader dispatch through amv-runtime HAL.
 - Verified compatibility with Microsoft BitNet b1.58 PR #633 ternary weight formats.
 - Enforced OpenSSF REUSE v3.0 SPDX license headers across all source files.
 

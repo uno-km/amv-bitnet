@@ -142,7 +142,7 @@ def download_model(model_name: str = "bitnet-2b", output_dir: Optional[Path] = N
         from amv_bitnet import __version__
         ua_version = __version__
     except Exception:
-        ua_version = "1.4.0"
+        ua_version = "unknown"
     headers = {"User-Agent": f"amv-bitnet/{ua_version} (Android; ARM64)"}
     downloaded = 0
     mode = "wb"

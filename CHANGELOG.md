@@ -1,3 +1,10 @@
+# v3.0.4 (2026-12-29) — Exact version strings and current package names
+
+### Fixed
+- Installation hints name the packages that exist today: `amv-runtime`, `amv-cluster`, `amv-component-sdk`, `amv-device-sdk`.
+
+---
+
 # v3.0.0 (2026-11-04) — Python import name follows the amv-bitnet package name
 
 ### Changed

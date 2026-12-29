@@ -39,7 +39,7 @@ class HardwareProfile:
         return self.is_termux
 
 
-# [B방안] Platform SSOT: ameva-runtime.platform 에서 공유 구현을 가져옵니다.
+# [B방안] Platform SSOT: amv-runtime.platform 에서 공유 구현을 가져옵니다.
 try:
     from ameva_runtime.vulkan.platform import (
         is_termux as _ameva_is_termux,
@@ -67,7 +67,7 @@ def is_proot() -> bool:
 def detect_hardware() -> HardwareProfile:
     """Inspect local hardware environment and return optimal inference configuration.
 
-    [B방안] ameva-runtime.platform 에서 플랫폼 감지를 통합 위임합니다.
+    [B방안] amv-runtime.platform 에서 플랫폼 감지를 통합 위임합니다.
     """
     arch = platform.machine().lower()
     _is_termux_env = is_termux()
@@ -166,7 +166,7 @@ GPU_RUNTIME_MIN_VERSION = "2.0.0"
 
 
 def _require_gpu_runtime(requested_device: str) -> None:
-    """Stop with the shared AMU_ERR_RUNTIME_REQUIRED explanation unless ameva-runtime is usable.
+    """Stop with the shared AMU_ERR_RUNTIME_REQUIRED explanation unless amv-runtime is usable.
 
     Every explicit GPU request goes through here. There is no CPU fallback: the caller gets
     RuntimeRequiredError and the CLI exits with status 69.
@@ -176,13 +176,13 @@ def _require_gpu_runtime(requested_device: str) -> None:
         from ameva_device import AmevaRuntimeRequiredError, require_ameva_runtime
     except ImportError as exc:
         raise RuntimeRequiredError(
-            "[AMU_ERR_RUNTIME_REQUIRED] amv-bitnet: GPU execution (device='%s') needs ameva-runtime (AMUDA), "
-            "and the shared check library 'ameva-device-sdk' is missing from this installation.\n"
+            "[AMU_ERR_RUNTIME_REQUIRED] amv-bitnet: GPU execution (device='%s') needs amv-runtime (AMUDA), "
+            "and the shared check library 'amv-device-sdk' is missing from this installation.\n"
             "Nothing was run, and no CPU fallback was used.\n"
             "Install:\n"
-            "  pip install \"ameva-runtime>=%s\"\n"
-            "  npm install -g @ameva/runtime\n"
-            "  Releases and documentation: https://github.com/uno-km/ameva-runtime-releases\n"
+            "  pip install \"amv-runtime>=%s\"\n"
+            "  npm install -g amv-runtime\n"
+            "  Releases and documentation: https://github.com/uno-km/amv-runtime-releases\n"
             "To run on the CPU instead, use --device cpu.\n" % (requested_device, GPU_RUNTIME_MIN_VERSION)
         ) from exc
     try:
@@ -198,7 +198,7 @@ def _note_cpu_instead(reason: str) -> None:
     """auto mode: say on stderr that the GPU was not used, so the CPU run is never silent."""
     import sys
     sys.stderr.write("[amv-bitnet] GPU not used: %s. This run uses the CPU. "
-                     "To enable the GPU: pip install ameva-runtime (https://github.com/uno-km/ameva-runtime-releases)\n" % reason)
+                     "To enable the GPU: pip install amv-runtime (https://github.com/uno-km/amv-runtime-releases)\n" % reason)
     sys.stderr.flush()
 
 
@@ -207,9 +207,9 @@ def resolve_device_backend(requested_device: str, requested_ngl: Optional[int] =
 
     Adheres strictly to the AMEVA Decoupled Gateway Protocol:
     1. 'cpu': Always routes to pure CPU NEON without external dependency.
-    2. 'auto': If ameva-runtime is absent, safely defaults to CPU NEON with explicit INFO log.
-               If ameva-runtime is present, queries SmartRouter / BitnetAdapter for optimal device routing.
-    3. 'vulkan' / 'gpu': Requires ameva-runtime. Emits Fail-Fast error [AMEVA-BITNET-E001] if absent.
+    2. 'auto': If amv-runtime is absent, safely defaults to CPU NEON with explicit INFO log.
+               If amv-runtime is present, queries SmartRouter / BitnetAdapter for optimal device routing.
+    3. 'vulkan' / 'gpu': Requires amv-runtime. Emits Fail-Fast error [AMEVA-BITNET-E001] if absent.
     """
     import sys
     from amv_bitnet.exceptions import PlatformNotSupportedError
@@ -223,7 +223,7 @@ def resolve_device_backend(requested_device: str, requested_ngl: Optional[int] =
 
     if req == "auto":
         if ameva_mod is None:
-            sys.stdout.write("[INFO] ameva-runtime is not installed. Defaulting to ARM64 NEON CPU backend.\n")
+            sys.stdout.write("[INFO] amv-runtime is not installed. Defaulting to ARM64 NEON CPU backend.\n")
             sys.stdout.flush()
             return "cpu", 0
 
@@ -240,10 +240,10 @@ def resolve_device_backend(requested_device: str, requested_ngl: Optional[int] =
             return "cpu", 0
 
     if req in ("vulkan", "gpu"):
-        # Every explicit GPU request needs ameva-runtime (AMUDA); no CPU fallback.
+        # Every explicit GPU request needs amv-runtime (AMUDA); no CPU fallback.
         _require_gpu_runtime(req)
 
-        # Check native Vulkan availability via ameva-runtime Doctor probe
+        # Check native Vulkan availability via amv-runtime Doctor probe
         try:
             from ameva_runtime import vulkan as avr
             report = avr.Doctor().run_self_test(verbose=False)

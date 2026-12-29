@@ -63,7 +63,7 @@ class BitNetEngine:
 
         self._requested_device = str(self.config.device or "auto").lower().strip()
 
-        # Device Resolution Protocol: CPU NEON default / fail-fast GPU via ameva-runtime
+        # Device Resolution Protocol: CPU NEON default / fail-fast GPU via amv-runtime
         backend, ngl = resolve_device_backend(self.config.device, self.config.n_gpu_layers)
         self.config.device = backend
         self.config.n_gpu_layers = ngl

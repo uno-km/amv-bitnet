@@ -4,7 +4,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="amv-bitnet",
-    version="3.0.3",
+    version="3.0.4",
     packages=find_packages(),
     install_requires=[
         "requests>=2.28.0",

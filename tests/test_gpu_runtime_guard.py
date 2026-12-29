@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0 OR Commercial-License
 """
 GPU requests must stop with the shared AMU_ERR_RUNTIME_REQUIRED explanation when
-ameva-runtime (AMUDA) is missing or too old. The CPU is never a silent fallback.
-The runtime is simulated; no GPU and no real ameva-runtime are needed.
+amv-runtime (AMUDA) is missing or too old. The CPU is never a silent fallback.
+The runtime is simulated; no GPU and no real amv-runtime are needed.
 """
 import sys
 from unittest.mock import patch
@@ -30,9 +30,9 @@ def test_explicit_gpu_without_runtime_stops(device):
     assert "not installed" in text
     assert "no CPU fallback was used" in text
     assert "AMUDA" in text
-    assert 'pip install "ameva-runtime>=2.0.0"' in text
-    assert "npm install -g @ameva/runtime" in text
-    assert "https://github.com/uno-km/ameva-runtime-releases" in text
+    assert 'pip install "amv-runtime>=2.0.0"' in text
+    assert "npm install -g amv-runtime" in text
+    assert "https://github.com/uno-km/amv-runtime-releases" in text
     assert "--device cpu" in text
 
 
@@ -53,7 +53,7 @@ def test_missing_sdk_is_an_explicit_error_not_a_fallback():
     with patch.dict(sys.modules, {"ameva_device": None}):
         with pytest.raises(RuntimeRequiredError) as info:
             hardware.resolve_device_backend("gpu")
-    assert "ameva-device-sdk" in str(info.value)
+    assert "amv-device-sdk" in str(info.value)
     assert "no CPU fallback was used" in str(info.value)
 
 

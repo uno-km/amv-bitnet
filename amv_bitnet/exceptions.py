@@ -27,7 +27,7 @@ class PlatformNotSupportedError(AmevaTermuxError):
     DEFAULT_CODE = "E002_PLATFORM_NOT_SUPPORTED"
 
 class RuntimeRequiredError(PlatformNotSupportedError):
-    """A GPU request needs ameva-runtime (AMUDA), which is missing or too old.
+    """A GPU request needs amv-runtime (AMUDA), which is missing or too old.
 
     The message is the shared AMU_ERR_RUNTIME_REQUIRED explanation. The CLI exits with status 69;
     nothing is run and there is no CPU fallback.
@@ -92,12 +92,12 @@ class ClusterLicenseRequiredError(AmevaTermuxError):
                 "\n================================================================================\n"
                 "[AMEVA-CLUSTER] CLUSTER LICENSE REQUIRED (E403)\n"
                 "================================================================================\n"
-                "Multi-device distributed clustering is an exclusive capability of 'ameva-cluster'.\n"
+                "Multi-device distributed clustering is an exclusive capability of 'amv-cluster'.\n"
                 "Standalone distributed execution without the official AMEVA-Cluster package is prohibited.\n\n"
                 "Resolution:\n"
                 "  1. Install official AMEVA-Cluster runtime:\n"
-                "     pip install ameva-cluster  (or npm install @ameva/cluster)\n"
-                "  2. Launch worker/master through 'ameva-cluster' control plane:\n"
+                "     pip install amv-cluster  (or npm install @ameva/cluster)\n"
+                "  2. Launch worker/master through 'amv-cluster' control plane:\n"
                 "     ameva-cluster worker\n"
                 "     ameva-cluster master -m model.gguf\n"
                 "================================================================================"

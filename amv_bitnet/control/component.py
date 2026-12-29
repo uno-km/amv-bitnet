@@ -153,7 +153,7 @@ class BitNetControl(ComponentControl):
         try:
             from amv_bitnet import __version__; return __version__
         except Exception:
-            return "1.4.0"
+            return "unknown"
 
     def component_info(self) -> dict:
         info = ComponentInfo(
