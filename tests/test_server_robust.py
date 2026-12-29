@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from amv_bitnet import cli, downloader
+from amv_bitnet import bytesymbols, cli, downloader
 from amv_bitnet.config import BitNetConfig
 from amv_bitnet.engine import BitNetEngine
 from amv_bitnet.server import BitNetServer, OpenAIHandler
@@ -21,11 +21,25 @@ from amv_bitnet.server import BitNetServer, OpenAIHandler
 class Native:
     """What the engine library does: calls back per token and returns the number of tokens."""
 
+    symbols = True  # the released library knows only the byte symbols of its vocabulary
+
+    def tokenize(self, ctx, text, buf, size):
+        known = set(bytesymbols._BYTE) if self.symbols else set(text.decode())
+        for index, char in enumerate(text.decode()):
+            buf[index] = ord(char) if ord(char) < 128 or char in known else ord("!")
+        return len(text.decode())
+
+    def piece(self, ctx, token, buf, size):
+        buf.value = chr(token).encode()
+        return len(buf.value)
+
     def __init__(self):
+        self.prompts = []
         self.pieces, self.result, self.running, self.overlaps, self.temperatures = [b"a", b"b"], None, 0, 0, []
 
     def generate(self, ctx, prompt, max_new, callback, user_data):
         self.running += 1
+        self.prompts.append(prompt.decode())
         self.overlaps += self.running > 1
         try:
             for index, piece in enumerate(self.pieces):
@@ -44,7 +58,8 @@ def native(tmp_path):
     engine, native = BitNetEngine(BitNetConfig(model_path=str(model))), Native()
     engine._lib, engine._ctx = MagicMock(), 1
     engine._lib.bitnet_generate_stream.side_effect = native.generate
-    engine._lib.bitnet_tokenize.side_effect = lambda ctx, text, buf, size: len(text.split())
+    engine._lib.bitnet_tokenize.side_effect = native.tokenize
+    engine._lib.bitnet_token_to_str.side_effect = native.piece
     engine._lib.bitnet_set_params.side_effect = lambda ctx, ref: native.temperatures.append(round(ref._obj.temperature, 3))
     native.engine = engine
     return native
@@ -115,10 +130,20 @@ def test_only_pages_of_this_device_may_read_answers(server):
     assert ask(server, {"prompt": "a"}, Origin="http://localhost:3000")[0].getheader("Access-Control-Allow-Origin") == "http://localhost:3000"
 
 
-def test_split_characters_and_long_prompts(native):
-    whole = "한글".encode()
-    native.pieces = [whole[i:i + 1] for i in range(len(whole))]
-    assert native.engine.generate("a") == "한글"
+@pytest.mark.parametrize("symbols", [True, False])
+@pytest.mark.parametrize("text", ["안녕 세계", "café “x” – y\n", "plain", "😀"])
+def test_text_of_all_languages_reaches_the_model_and_comes_back(native, symbols, text):
+    native.symbols = symbols  # False: a library that handles text itself
+    form = bytesymbols.to_symbols(text) if symbols else text
+    raw = form.encode()
+    native.pieces = [raw[i:i + 1] for i in range(len(raw))]  # every character split over several pieces
+    assert native.engine.generate(text) == text
+    assert native.prompts == [form]
+    assert native.engine.detokenize(native.engine.tokenize(text)) == text
+
+
+def test_long_prompts_and_unknown_settings(native):
+    native.pieces = [b"a"]
     native.engine.config.n_ctx = 3
     with pytest.raises(ValueError, match="context holds 3"):
         native.engine.generate("one two three four")
@@ -216,3 +241,13 @@ def test_a_vanished_client_and_the_end_of_the_server_stop_the_engine(server, nat
     while native.running and time.monotonic() - waiting < 8:
         time.sleep(0.05)
     assert time.monotonic() - waiting < 3
+
+
+def test_ctrl_c_is_a_message(monkeypatch, capsys):
+    def interrupted():
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_main_impl", interrupted)
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 130 and "Interrupted" in capsys.readouterr().err

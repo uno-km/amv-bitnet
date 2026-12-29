@@ -284,6 +284,7 @@ class TestTermuxBitNet(unittest.TestCase):
             mock_lib = MagicMock()
             engine._lib = mock_lib
             engine._ctx = 0x9999
+            engine._byte_symbols = False
 
             def mock_token_to_str(ctx, tok, buf, buf_len):
                 mapping = {1: b"Hello", 2: b" ", 3: b"World"}
@@ -318,6 +319,7 @@ class TestTermuxBitNet(unittest.TestCase):
             mock_lib = MagicMock()
             engine._lib = mock_lib
             engine._ctx = 0x9999
+            engine._byte_symbols = False
 
             def mock_generate_stream(ctx, prompt, max_new, callback, user_data):
                 tokens = [b"The", b" ", b"answer", b" ", b"is", b" ", b"42"]
@@ -412,6 +414,7 @@ class TestTermuxBitNet(unittest.TestCase):
             mock_lib = MagicMock()
             engine._lib = mock_lib
             engine._ctx = 0x8888
+            engine._byte_symbols = False
 
             def mock_generate_stream(ctx, prompt, max_new, callback, user_data):
                 callback(b"Hello", 1, user_data)

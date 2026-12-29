@@ -12,7 +12,7 @@
 - `serve`: two streams at the same time ran on one engine context, which can corrupt memory. Generations now run one after the other.
 - `serve`: Ctrl+C ends a running answer at the next token and drops the waiting ones, and an answer stops when its client has gone.
 - A failing engine is an error. Before, the answer was empty and marked as complete, in Python, on the command line and in the server.
-- Characters that are split over several tokens, common in Korean, are no longer lost.
+- Korean and all other text outside ASCII reaches the model and is returned correctly. The engine library received every such character as "!" and returned "Ã©" for "é". The offered model is trained mostly on English; its Korean answers are often wrong.
 - `download` checks size and checksum of a pinned revision, continues an interrupted download, and refuses a second download of the same model at the same time. A cut-off file counted as complete before.
 - `max_tokens` below 1 and prompts longer than the context are errors; 1 was used instead.
 - Installation hints name the packages that exist today: `amv-runtime`, `amv-cluster`, `amv-component-sdk`, `amv-device-sdk`.

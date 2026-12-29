@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0 OR Commercial-License
 """High-level Python SDK Engine for BitNet 1.58-bit (i2_s) inference (Strict Fail-Fast Architecture)."""
 
-import codecs
 import dataclasses
 import os
 import sys
@@ -14,6 +13,7 @@ import threading
 from typing import Generator, Optional, List, Tuple, Any
 from pathlib import Path
 
+from amv_bitnet import bytesymbols
 from amv_bitnet.config import BitNetConfig, GenerationMetrics
 from amv_bitnet.hardware import detect_hardware, resolve_device_backend, bind_bitnet_hardware
 from amv_bitnet.exceptions import BitNetEngineNotFound, RuntimeNotFoundError, PlatformNotSupportedError
@@ -93,6 +93,7 @@ class BitNetEngine:
         self._c_model_path = None
         self._c_system_prompt = None
         self._c_stop_tokens = None
+        self._byte_symbols: Optional[bool] = None
         self._setup_bindings()
 
         if self._lib and self.config.model_path:
@@ -537,7 +538,6 @@ class BitNetEngine:
     ) -> Generator[str, None, None]:
         """Execute inference stream via in-process C ABI shared library with real-time token yielding."""
         import time
-        import unicodedata
         import queue
         cfg = cfg or self.config
 
@@ -553,6 +553,10 @@ class BitNetEngine:
                 f"[amv-bitnet] The prompt has {prompt_token_count} tokens, but the context holds {cfg.n_ctx}. "
                 "Shorten the prompt or raise the context size."
             )
+
+        # Only now, with a loaded vocabulary, it is known in which form the engine needs these texts.
+        self._c_system_prompt = self._engine_text(cfg.system_prompt or "")
+        self._c_stop_tokens = self._engine_text(cfg.stop_tokens or "")
 
         # Synchronize dynamic hyperparameters into active C context
         if self._lib and hasattr(self._lib, "bitnet_set_params") and self._ctx:
@@ -584,14 +588,13 @@ class BitNetEngine:
             c_params.stream_layers = int(getattr(cfg, "stream_layers", 0) or 0)
             self._lib.bitnet_set_params(self._ctx, ctypes.byref(c_params))
 
-        safe_prompt = unicodedata.normalize("NFC", prompt).encode("utf-8", errors="replace")
+        safe_prompt = self._engine_text(prompt)
         token_q: queue.Queue = queue.Queue()
         stop_sentinel = object()
         worker_error: List[Exception] = []
         abort_event = threading.Event()
         gen_token_count = 0
-        # One character, for example a Korean syllable, can be spread over several tokens.
-        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        decoder = bytesymbols.Decoder(self._uses_byte_symbols())
 
         def _callback(token_str: bytes, token_id: int, user_data: int) -> bool:
             if abort_event.is_set():
@@ -679,8 +682,23 @@ class BitNetEngine:
                 "[amv-bitnet] [FAIL-FAST] Engine context is uninitialized. A valid model_path is required for tokenization."
             )
 
+        return self._tokenize_raw(self._engine_text(text), text)
+
+    def _engine_text(self, text: str) -> bytes:
+        """The text in the form that the engine library understands."""
         import unicodedata
-        safe_text = unicodedata.normalize("NFC", text).encode("utf-8", errors="replace")
+        text = unicodedata.normalize("NFC", text)
+        return (bytesymbols.to_symbols(text) if self._uses_byte_symbols() else text).encode("utf-8", errors="replace")
+
+    def _uses_byte_symbols(self) -> bool:
+        """Whether this engine library needs byte symbols: tried once, so that a repaired library works too."""
+        if self._byte_symbols is None:
+            sample = "한"
+            tokens = self._tokenize_raw(sample.encode("utf-8"), sample)
+            self._byte_symbols = sample.encode("utf-8") not in b"".join(self._token_bytes(token) for token in tokens)
+        return self._byte_symbols
+
+    def _tokenize_raw(self, safe_text: bytes, text: str) -> List[int]:
         max_tokens = len(safe_text) * 2 + 128
         buf = (ctypes.c_int32 * max_tokens)()
         raw_count = self._lib.bitnet_tokenize(self._ctx, safe_text, buf, max_tokens)
@@ -703,7 +721,12 @@ class BitNetEngine:
         return max(len(tokens), 1)
 
     def token_to_str(self, token: int) -> str:
-        """Convert a single token ID into its UTF-8 string representation."""
+        """Text of a single token. Part of a character becomes a replacement mark; see detokenize()."""
+        piece = self._token_bytes(token)
+        return bytesymbols.Decoder(self._uses_byte_symbols()).decode(piece, final=True)
+
+    def _token_bytes(self, token: int) -> bytes:
+        """The vocabulary entry of a token as the engine library returns it."""
         if not self._lib:
             raise BitNetEngineNotFound(
                 "[amv-bitnet] [FAIL-FAST] Native C ABI library is not loaded. Cannot convert token without native engine."
@@ -716,15 +739,13 @@ class BitNetEngine:
             )
         buf = ctypes.create_string_buffer(512)
         n = self._lib.bitnet_token_to_str(self._ctx, int(token), buf, 512)
-        if n <= 0:
-            return ""
-        return buf.value.decode("utf-8", errors="replace")
+        return buf.value if n > 0 else b""
 
     def detokenize(self, tokens: List[int]) -> str:
         """Decode a sequence of token IDs back into a UTF-8 text string."""
         if not tokens:
             return ""
-        return "".join(self.token_to_str(tok) for tok in tokens)
+        return bytesymbols.Decoder(self._uses_byte_symbols()).decode(b"".join(self._token_bytes(tok) for tok in tokens), final=True)
 
     def generate(self, prompt: str, max_tokens: Optional[int] = None, **kwargs: Any) -> str:
         """Generate full text completion."""

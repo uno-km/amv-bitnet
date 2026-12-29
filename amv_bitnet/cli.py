@@ -352,6 +352,9 @@ def main():
     from amv_bitnet.exceptions import RuntimeRequiredError
     try:
         return _main_impl()
+    except KeyboardInterrupt:
+        print("\n[amv-bitnet] Interrupted.", file=sys.stderr)
+        sys.exit(130)
     except RuntimeRequiredError as err:
         sys.stderr.write(str(err))
         sys.stderr.flush()

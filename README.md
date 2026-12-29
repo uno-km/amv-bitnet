@@ -30,7 +30,7 @@ amv-bitnet run -p "The capital of France is" -n 32
 
 `run` prints the model path and the prompt, then `[Response]:` with the generated text, and at the end `Inference Speed: ... tokens/sec`.
 
-The engine loads only GGUF files with 1.58-bit weights (`i2_s`). The catalog (`amv-bitnet models`) has one: `bitnet-2b`. The models `bitnet-large` and `bitnet-3b` of earlier versions are Q4_0 files, which the engine refuses. Without `-m`, a model found in the cache is used.
+The engine loads only GGUF files with 1.58-bit weights (`i2_s`). The catalog (`amv-bitnet models`) has one: `bitnet-2b`. The models `bitnet-large` and `bitnet-3b` of earlier versions are Q4_0 files, which the engine refuses. The model is trained mostly on English: it reads Korean, but its Korean answers are often wrong. Without `-m`, a model found in the cache is used.
 
 ```bash
 amv-bitnet chat
