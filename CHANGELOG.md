@@ -10,6 +10,7 @@
 - `amv-bitnet install` works. It always stopped with a NameError before anything was installed.
 - `serve`: one request with an unusable value (for example `"temperature": "hot"`) made every later request fail, and the settings of one client were used for the others. Settings now belong to one request, and unusable values get an answer with status 400.
 - `serve`: two streams at the same time ran on one engine context, which can corrupt memory. Generations now run one after the other.
+- `serve`: Ctrl+C ends a running answer at the next token and drops the waiting ones, and an answer stops when its client has gone.
 - A failing engine is an error. Before, the answer was empty and marked as complete, in Python, on the command line and in the server.
 - Characters that are split over several tokens, common in Korean, are no longer lost.
 - `download` checks size and checksum of a pinned revision, continues an interrupted download, and refuses a second download of the same model at the same time. A cut-off file counted as complete before.

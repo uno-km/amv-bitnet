@@ -7,6 +7,8 @@ import logging
 import math
 import os
 import queue
+import select
+import socket
 import sys
 import time
 import urllib.parse
@@ -22,6 +24,8 @@ logger = logging.getLogger("amv_bitnet.server")
 
 # The native engine has one context: one generation at a time, from its start to its end.
 ENGINE_LOCK = threading.Lock()
+# Set when the server ends: running generations stop at the next token, waiting ones do not start.
+STOPPING = threading.Event()
 
 # name: (type, lowest, highest)
 SAMPLING = {
@@ -205,12 +209,27 @@ class OpenAIHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             logger.debug("[server] Client went away: %s", exc)
 
+    def _client_is_gone(self) -> bool:
+        """Whether the client has closed its connection, so that nobody waits for the answer."""
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):
+            return True
+
     def _whole(self, prompt: str, settings: Dict[str, Any], head: Dict[str, Any], chat: bool) -> None:
         engine = OpenAIHandler.engine
         try:
             with ENGINE_LOCK:
-                text = engine.generate(prompt, **settings)
+                parts = []
+                for piece in engine.generate_stream(prompt, **settings):
+                    if STOPPING.is_set() or self._client_is_gone():
+                        raise ConnectionAbortedError("the client is gone or the server is shutting down")
+                    parts.append(piece)
+                text = "".join(parts)
                 usage = [max(engine.count_tokens(part), 1) for part in (prompt, text)] if chat else None
+        except ConnectionError:
+            raise
         except ValueError as exc:  # for example a prompt that is longer than the context
             self._send_json_error(400, f"[amv-bitnet ERROR] {exc}", "invalid_request_error")
             return
@@ -282,13 +301,13 @@ class OpenAIHandler(BaseHTTPRequestHandler):
             end: Any = ""
             try:
                 with ENGINE_LOCK:
-                    if cancelled.is_set():
-                        return
+                    if cancelled.is_set() or STOPPING.is_set():
+                        raise ConnectionAbortedError("the server is shutting down")
                     generation = OpenAIHandler.engine.generate_stream(prompt, **settings)
                     try:
                         for piece in generation:
-                            if cancelled.is_set():
-                                return
+                            if cancelled.is_set() or STOPPING.is_set():
+                                raise ConnectionAbortedError("the server is shutting down")
                             if piece:
                                 output.put(piece)
                     finally:
@@ -371,11 +390,13 @@ def run_server(
         print("  There is no login: everyone on this network can use this server.")
     print("=========================================================")
 
+    STOPPING.clear()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\n[amv-bitnet] Shutting down server...")
     finally:
+        STOPPING.set()
         httpd.server_close()
         with ENGINE_LOCK:  # a running generation still uses the context
             OpenAIHandler.engine = None

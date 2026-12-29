@@ -190,3 +190,29 @@ def test_wrong_content_is_removed_and_two_downloads_do_not_mix(remote, tmp_path)
     with downloader._download_lock(tmp_path / "test.gguf.part"):
         with pytest.raises(RuntimeError, match="Another download"):
             downloader.download_model("test", tmp_path)
+
+
+def test_a_vanished_client_and_the_end_of_the_server_stop_the_engine(server, native, monkeypatch):
+    import socket
+
+    from amv_bitnet import server as module
+    native.pieces = [b"x"] * 2000  # about ten seconds
+    body = b'{"prompt": "a"}'
+    client = socket.create_connection(("127.0.0.1", server))
+    client.sendall(b"POST /v1/completions HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+    time.sleep(0.5)
+    assert native.running == 1
+    client.close()
+    waiting = time.monotonic()
+    while native.running and time.monotonic() - waiting < 8:
+        time.sleep(0.05)
+    assert time.monotonic() - waiting < 3
+    threading.Thread(target=ask, args=(server, {"prompt": "a", "stream": True}), daemon=True).start()
+    time.sleep(0.5)
+    assert native.running == 1
+    monkeypatch.setattr(module, "STOPPING", threading.Event())
+    module.STOPPING.set()
+    waiting = time.monotonic()
+    while native.running and time.monotonic() - waiting < 8:
+        time.sleep(0.05)
+    assert time.monotonic() - waiting < 3
