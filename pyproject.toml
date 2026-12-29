@@ -41,7 +41,7 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 
 [project.optional-dependencies]
-gpu = ["amv-runtime>=2.9.0"]
+gpu = ["amv-runtime>=2.9.0", "amv-device-sdk>=0.2.1"]
 
 
 [project.urls]

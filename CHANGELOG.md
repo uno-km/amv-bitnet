@@ -5,6 +5,7 @@
 - The server names the loaded model file in its answers instead of always `bitnet-b1.58-2b-4t`.
 
 ### Fixed
+- `pip install "amv-bitnet[gpu]"` did not install `amv-device-sdk`, so every explicit GPU request stopped with an error. The extra now includes it, and the message names the right command.
 - `instance start` of the component protocol says that there is no resident worker. It ended in a ValueError after it had noted the worker as running.
 - The catalog and the examples use a model that the engine can load. `bitnet-large` and `bitnet-3b` are Q4_0 files, which the engine always refused; they are no longer offered.
 - `amv-bitnet install` works. It always stopped with a NameError before anything was installed.

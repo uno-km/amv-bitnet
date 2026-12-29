@@ -54,6 +54,7 @@ def test_missing_sdk_is_an_explicit_error_not_a_fallback():
         with pytest.raises(RuntimeRequiredError) as info:
             hardware.resolve_device_backend("gpu")
     assert "amv-device-sdk" in str(info.value)
+    assert 'pip install "amv-bitnet[gpu]"' in str(info.value)
     assert "no CPU fallback was used" in str(info.value)
 
 
@@ -70,3 +71,12 @@ def test_cli_exits_69_with_explanation_on_stderr(capsys):
 def test_cli_passes_normal_results_through():
     with patch.object(cli_main_module, "_main_impl", return_value=0):
         assert cli_main_module.main() == 0
+
+
+def test_gpu_extra_brings_the_check_library():
+    """The module that every GPU request imports has to come with the extra."""
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    for part in text.split("amv-runtime>=")[1:]:
+        assert "amv-device-sdk>=" in part.split("]")[0]

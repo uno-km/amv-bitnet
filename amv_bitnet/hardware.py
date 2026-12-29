@@ -180,7 +180,7 @@ def _require_gpu_runtime(requested_device: str) -> None:
             "and the shared check library 'amv-device-sdk' is missing from this installation.\n"
             "Nothing was run, and no CPU fallback was used.\n"
             "Install:\n"
-            "  pip install \"amv-runtime>=%s\"\n"
+            "  pip install \"amv-bitnet[gpu]\"   (amv-device-sdk and amv-runtime>=%s)\n"
             "  npm install -g amv-runtime\n"
             "  Releases and documentation: https://github.com/uno-km/amv-runtime-releases\n"
             "To run on the CPU instead, use --device cpu.\n" % (requested_device, GPU_RUNTIME_MIN_VERSION)
